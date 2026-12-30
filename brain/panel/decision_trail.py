@@ -100,6 +100,9 @@ KINDS = {
     "gate_hold": "brAIn was not allowed to spend a run on it then",
     "look_ignore": "brAIn looked and let it go",
     "look_watch": "brAIn looked and decided to watch it",
+    # An answer code did not take: its length of time is not the measured one
+    # (`began`), or it said nothing about the device (`rule_record`).
+    "look_refused": "brAIn looked, and what it wrote was not used",
     # A report filed again with the states of the look that answered it
     # (`same_look`), so no second look was spent on it.
     "look_same": "brAIn had already looked at this, and nothing about it "

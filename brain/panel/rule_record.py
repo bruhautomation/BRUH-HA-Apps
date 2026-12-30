@@ -389,6 +389,41 @@ def lopsided(scorecard) -> dict[str, dict]:
             if isinstance(r, dict) and qualifies(r)}
 
 
+# What about the device itself makes a row marked CHECKED harmless.
+DEVICE_SAYS = ("unused", "not_in_use", "asleep", "covered")
+
+
+def settle_look(batch, verdicts: dict, used, neutral: str) -> list[dict]:
+    """Take back, in place, each verdict that lets a row go which passed its
+    rule's own test (`passed_record`) and says nothing about the device: it
+    needs one of `DEVICE_SAYS`, an answer of the owner's about that thing, or
+    a repeat or a recovery. It becomes a closer look, forced, so the row stays
+    whatever that finds. "unused" is not taken where ``used(entity)`` names
+    something that uses it. Returns trail rows."""
+    trail = []
+    for i, signal in enumerate(batch, 1):
+        answer = verdicts.get(i) or {}
+        if (not signal.get("passed_record") or answer.get("fallback")
+                or answer.get("verdict") not in ("ignore", "watch")):
+            continue
+        says = answer.get("device")
+        subject = str(signal.get("subject") or "")
+        if (answer.get("already") in ("duplicate", "recovered")
+                or answer.get("relied_on")
+                or says and not (says == "unused" and used(subject))):
+            continue
+        why = ("something uses it, so its being offline is not harmless"
+               if says else "it said nothing about the device itself")
+        verdicts[i] = {"verdict": "investigate", "why": neutral,
+                       "forced": True}
+        trail.append({"kind": "look_refused", "subject": subject,
+                      "check": str(signal.get("source") or "")
+                      .removeprefix("check:"),
+                      "reason": f"brAIn's first answer was not used: {why}",
+                      "text": str(signal.get("text") or "")})
+    return trail
+
+
 def lines(batch, scorecard, floor=None) -> list[str]:
     """One line per lopsided rule with signals in this batch.
 
@@ -408,7 +443,9 @@ def lines(batch, scorecard, floor=None) -> list[str]:
         source = str(sig.get("source") or "")
         if source not in rules:
             continue
-        if any(sig.get(flag) for flag in ("safety", "protected", "hot")):
+        # A row that passed the test the record set is not argued with it again.
+        if any(sig.get(flag) for flag in ("safety", "protected", "hot",
+                                          "passed_record")):
             continue
         if floor is not None:
             try:

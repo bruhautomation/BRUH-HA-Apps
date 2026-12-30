@@ -1258,9 +1258,11 @@ async def collect(now: float | None = None, *, look: bool = False) -> dict:
         # is a live question too (`safety.food_warm`). Nothing is asked while
         # they are all cold, and None is a recorder that did not answer.
         from . import (  # noqa: PLC0415
-            doors as _doors, safety as _food, tanks as _tanks)
+            doors as _doors, evening as _evening, safety as _food,
+            tanks as _tanks)
         snap["food_series"] = await _food.food_series(session, snap, now)
         snap["doors"] = await _doors.door_history(session, snap, now)
+        snap["open_since"] = await _evening.open_since(session, snap, now)
         # When a vacuum with a low water tank usually goes out. Nothing is
         # asked while no vacuum has one.
         vacuums = await _tanks.runs(session, snap, now)

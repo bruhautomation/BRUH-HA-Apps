@@ -230,6 +230,7 @@ BRUH-HA-Apps/
 │   │   ├── known_from.py        # How brAIn knows what a report says, in a few everyday words
 │   │   ├── older_words.py       # What earlier releases put in stored words, taken off when they are read
 │   │   ├── said_of_device.py    # What older answers already say about a device
+│   │   ├── began.py             # When a reported stretch began, and drafts whose length disagrees
 │   │   ├── same_look.py         # The states a look judged a row on, and the verdict a row filed again unchanged keeps
 │   │   ├── report_figures.py    # The numbers in a check's report: which thing, how many, or a reading
 │   │   ├── device_fault.py      # A device's own error or problem entity, given a card when the row that carried it goes

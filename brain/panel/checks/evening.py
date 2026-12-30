@@ -96,6 +96,21 @@ def _bedtime(now: float, states: dict) -> str:
     return f"it is around {said}, which is when this house usually settles"
 
 
+async def open_since(session, snap: dict, now: float) -> dict[str, list]:
+    """``{entity: [start, floor]}`` (`began.open_since`) for what `left_open`
+    may report on this pass. Nothing is asked outside bedtime."""
+    import began  # noqa: PLC0415 - panel-local
+    import closures  # noqa: PLC0415
+
+    states = snap.get("states") or {}
+    entities = closures.load().get("entities") or {}
+    ids = sorted(e for e in entities if str((states.get(e) or {}).get(
+        "state") or "").lower() in closures.OPEN_STATES)
+    if not ids or not _bedtime(now, states):
+        return {}
+    return await began.open_since(session, snap, ids, now)
+
+
 def left_open(snap: dict, now: float) -> list[dict]:
     """Closures that are open now and are normally shut at this hour."""
     import baselines  # noqa: PLC0415
@@ -196,6 +211,12 @@ def left_open(snap: dict, now: float) -> list[dict]:
                      "of this hour in an ordinary week")
                   + f". Checked because {bedtime}.")
         fix = f"{'Lock' if locks else 'Close'} it if it should be {usual_word}."
+    import began  # noqa: PLC0415 - panel-local
+
+    since = snap.get("open_since") or {}
+    starts = [began.row(eid, since[eid][0], since[eid][1], house.name(eid),
+                        "unlocked" if is_lock[eid] else "open")
+              for _u, eid, _e in hits if eid in since]
     return [{
         # One row, not one per door: this is a single thing to do before
         # bed, and four rows to dismiss one at a time is a chore.
@@ -205,6 +226,7 @@ def left_open(snap: dict, now: float) -> list[dict]:
         "severity": "warning",
         "fixable": False,
         "entity_id": hits[0][1],
+        **({"began": starts} if starts else {}),
     }]
 
 

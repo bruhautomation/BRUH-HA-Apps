@@ -68,6 +68,7 @@ from answers import ANSWER_WITH, FAULT_WORDS, FAULTS, clean_fault
 import house_words
 import numfmt
 import prompt_kit
+import rule_record
 from resident_budget import (
     ACT_JOBS, JOB_APPLY, JOB_FIRST_LOOK, JOB_INVESTIGATE, JOB_PLAN, JOBS,
     LEDGER_FILE, OPUS_PER_DAY, SONNET_PER_DAY, Ledger, investigation_tier,
@@ -291,6 +292,8 @@ FIRST_LOOK_SCHEMA = {
                     "fault": {"type": "string",
                               "enum": ["", *FAULTS]},
                     "premise": {"type": "string", "enum": ["", "wrong"]},
+                    "device": {"type": "string",
+                               "enum": ["", *rule_record.DEVICE_SAYS]},
                 },
                 "required": ["id", "verdict", "why"],
                 "additionalProperties": False,
@@ -458,6 +461,11 @@ Rules:
 - "premise" is "wrong" when memory or an answer shows that what the row
   takes for granted is not so (the sensor it blames a room for was moved to
   another room), so its advice cannot help. Leave it out otherwise.
+- "device" is needed to let go of a signal marked CHECKED, whose device has
+  been offline long enough to matter. It says what about that device makes it
+  harmless, and "why" says it too: "unused" (nothing uses it), "not_in_use"
+  (the owner retired it or left it off), "asleep" (it reports only when used),
+  "covered" (something else does its job). None fits: "investigate".
 - Judge each signal on what you were given. You cannot look anything up
   here: if you need to, that is what "investigate" means.
 - """ + prompt_kit.LIVE_SETTINGS + """
@@ -879,6 +887,8 @@ def parse_first_look(obj, count: int, rows=None,
                 said[idx]["fault"] = fault
             if row.get("premise") == "wrong":
                 said[idx]["premise"] = "wrong"
+            if row.get("device") in rule_record.DEVICE_SAYS:
+                said[idx]["device"] = row["device"]
             already = str(row.get("already") or "").strip().lower()
             if (already not in ALREADY and verdict == "watch"
                     and triage.says_nothing_to_do(said[idx]["why"])):

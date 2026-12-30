@@ -1254,6 +1254,13 @@ def _weather_line(entities, now: float) -> str:
     return ""
 
 
+def _uses(entity: str) -> list[str]:
+    """What names this entity, or another of its device."""
+    dev = _DEVICE_OF.get(entity)
+    return [u for eid, users in dict(_USED_BY).items() for u in users
+            if eid == entity or dev and _DEVICE_OF.get(eid) == dev]
+
+
 def _used_by_rows(entities) -> list[str]:
     """One line per entity something depends on, naming what does."""
     rows: list[str] = []

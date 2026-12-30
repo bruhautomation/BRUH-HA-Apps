@@ -29,6 +29,7 @@ import re
 import time
 
 import atomic_write
+import began
 import report_figures
 import wrong_premise
 
@@ -76,6 +77,20 @@ def report(entry: dict, obj: dict) -> None:
     look may have rewritten the detail, and the stored lists are capped."""
     entry["reported"] = {"detail": str(obj.get("detail") or ""),
                          "named": _named(obj)}
+    if obj.get("began"):
+        entry["reported"]["began"] = began.clean(obj["began"])
+    if obj.get("_passed_record"):
+        entry["reported"]["passed_record"] = True
+
+
+def measured(entry: dict) -> dict:
+    """What a row's check measured that its look is told and held to: when it
+    began (`began`), and that the row passed the test its rule's own record
+    sets (`rule_record.settle_look`)."""
+    said = entry.get("reported")
+    said = said if isinstance(said, dict) else {}
+    return {"began": began.clean(said.get("began")),
+            "passed_record": said.get("passed_record") is True}
 
 
 def _involved(entry: dict) -> list[str]:

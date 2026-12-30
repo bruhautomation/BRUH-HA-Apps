@@ -137,3 +137,4 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
   - Gone means no statistics row for a month: a YAML entity has no registry row, so one whose integration is failing looks removed. Disabled entities are counted apart and take a button of their own.
   - A fall counts as a jump only in a `total_increasing` meter; a `total` one may count down.
   - The card's plan is written by code and carries a digest of what it counted, not the ids; a plan older than the last look is refused.
+- **A device that answers only in part is said by what is lost, never by its entities' names** (`checks/_gone_words._lost`, by domain and class). The names are under Details: a list of them reads as that many faults.

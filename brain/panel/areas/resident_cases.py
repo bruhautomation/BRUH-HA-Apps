@@ -7,6 +7,7 @@ import time
 
 import also_found
 import baselines
+import began
 import budget_lane
 import camera_policy
 import cited
@@ -355,6 +356,24 @@ def _file_also_found(signal: dict, replies: list, refines: int,
                     "%s", signal.get("subject"), exc)
 
 
+async def _refuse_length(signal: dict, reason: str, run_id: str, now: float,
+                         why: str, refines: int, claim: str = "") -> bool:
+    """An answer whose length of time is not the measured one is not used: the
+    row keeps its rule's own words and is shown (`_resident_apply`)."""
+    RESIDENT_STATE["refused"] = RESIDENT_STATE.get("refused", 0) + 1
+    signal["draft_refused"] = True
+    said = f"brAIn's closer look was not used: {reason}"
+    log.info("an investigation of %s gave a length history does not bear "
+             "out; refused", signal.get("subject"))
+    await asyncio.to_thread(decision_trail.note_many, [{
+        "kind": "look_refused", "subject": str(signal.get("subject") or ""),
+        "check": str(signal.get("source") or "").removeprefix("check:"),
+        "reason": said, "text": claim or str(signal.get("text") or "")}], now)
+    await outcomes_area._outcome(signal, "refused", run_id, now, why, refines,
+                                 said=said)
+    return False
+
+
 async def _look_into(signal: dict, now: float, thinking: str, replies: list,
                      *, why: str = "", refines: int = 0,
                      tier: str = "") -> bool:
@@ -435,6 +454,10 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
     replies.append((answer, read))
     if refining is not None:
         dismissal = resident.parse_dismissal(answer)
+        refused = began.refusal(dismissal, signal.get("began"), now)
+        if refused:
+            return await _refuse_length(signal, refused, run_id, now, why,
+                                        refines)
         if dismissal:
             held = await asyncio.to_thread(findings_store.hold_after_look,
                                            refines, dismissal, run_id, now)
@@ -604,6 +627,10 @@ async def _look_into(signal: dict, now: float, thinking: str, replies: list,
             waits = normal
     # "Open for 70 minutes" is read against the door's own last open and
     # close (#580).
+    refused = began.refusal(began.of_case(case), signal.get("began"), now)
+    if refused and not waits:
+        return await _refuse_length(signal, refused, run_id, now, why, refines,
+                                    str(case.get("claim") or ""))
     if not waits:
         waits, case = await look_context_area._resident_history_gates(
             case, now, floor=bool(resident.never_ignore(signal)[0]))

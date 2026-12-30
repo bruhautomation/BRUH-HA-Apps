@@ -2411,6 +2411,7 @@ def _shape(entry: dict) -> dict:
     out = {
         "ts": int(entry.get("ts") or 0),
         "text": textclip.clip(str(entry.get("text") or ""), MAX_TEXT),
+        **same_look.measured(entry),
         "detail": textclip.shorten(older_words.detail(
             entry.get("source"), str(entry.get("detail") or "")), MAX_DETAIL),
         "fix": textclip.shorten(str(entry.get("fix") or ""), MAX_FIX),
