@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "last_retro": "2026-12-21",
+  "last_retro": "2026-12-30",
   "last_ux_audit": "2026-12-24",
   "lessons": [
     {
@@ -9,7 +9,7 @@
       "evidence": "Before the loop's first run: the repository's CLAUDE.md (since 2026-10-27 its notes in docs/notes/) is the record of every mistake the add-on already made.",
       "enforced_by": "prose",
       "first_seen": "2026-10-07",
-      "last_relevant": "2026-10-27"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-10-07-display-beats-hidden",
@@ -18,14 +18,6 @@
       "enforced_by": "prose",
       "first_seen": "2026-10-07",
       "last_relevant": "2026-11-24"
-    },
-    {
-      "id": "2026-10-12-pkill-kills-the-shell",
-      "rule": "Never `pkill -f <pattern>` in the same Bash command as anything else, and never kill a process you did not start.",
-      "evidence": "The pattern matched the shell running the command (exit 144): three suite runs lost. 2026-10-27: a subagent's `pkill -f pytest` could kill another worktree's run.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-12",
-      "last_relevant": "2026-10-27"
     },
     {
       "id": "2026-10-13-guard-after-commit",
@@ -57,7 +49,7 @@
       "evidence": "Reports filed against versions older than the fix; 2026-10-27, 20 snapshot faults from one Core restart were already fixed by 3.8.26.",
       "enforced_by": "prose",
       "first_seen": "2026-10-18",
-      "last_relevant": "2026-10-27"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-10-23-codeql-after-merge",
@@ -76,20 +68,12 @@
       "last_relevant": "2026-11-03"
     },
     {
-      "id": "2026-10-23-fingerprint-split",
-      "rule": "Check whether one fault filed as two issues is a fingerprint split by moving wording, and say so to the house half.",
-      "evidence": "#358 and #365 looked like one fault.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-23",
-      "last_relevant": "2026-10-23"
-    },
-    {
       "id": "2026-10-24-manifest-dependencies",
       "rule": "Reach an optional HA component through `power_tools._component` rather than adding it to `manifest.json`: the guard lets only the version line change, and hassfest refuses a URL in strings.",
       "evidence": "hassfest wants every component an integration uses in dependencies.",
       "enforced_by": "guard:version-only",
       "first_seen": "2026-10-24",
-      "last_relevant": "2026-10-24"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-10-24-labels-replace",
@@ -105,15 +89,7 @@
       "evidence": "Two batch agents shared one stash; one ran pkill -f pytest.",
       "enforced_by": "prose",
       "first_seen": "2026-10-27",
-      "last_relevant": "2026-10-27"
-    },
-    {
-      "id": "2026-10-27-find-chromium",
-      "rule": "Find Chromium with `ls /opt/pw-browsers` rather than a remembered path; in a cloud session browser tests need `BRAIN_CHROMIUM` set to the headless shell.",
-      "evidence": "The path moved to chromium-1243; the full browser hangs on --dump-dom in the cloud.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-27",
-      "last_relevant": "2026-10-27"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-10-28-semantic-merge",
@@ -121,7 +97,7 @@
       "evidence": "sre.py and checks/integrations.py (10-28), morph-panel.js scroll listener (10-29).",
       "enforced_by": "prose",
       "first_seen": "2026-10-28",
-      "last_relevant": "2026-10-29"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-10-28-read-the-refusal",
@@ -132,36 +108,12 @@
       "last_relevant": "2026-12-02"
     },
     {
-      "id": "2026-10-29-brief-names-files-if-they-exist",
-      "rule": "A subagent's brief says 'if it exists' for a file named only in an issue: the house's own copy is not in this repository.",
-      "evidence": "islandbar.js named from issue text did not exist here.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-29",
-      "last_relevant": "2026-10-29"
-    },
-    {
       "id": "2026-10-29-additive-layer",
       "rule": "An owner request that asks for a permission usually has a part that needs none; the additive `/config/.brain/ui/house.css`/`house.js` layer answered 'I can't change my own header'.",
       "evidence": "#528 fixed as an additive house layer, not a writable /opt/panel.",
       "enforced_by": "prose",
       "first_seen": "2026-10-29",
-      "last_relevant": "2026-10-29"
-    },
-    {
-      "id": "2026-10-30-refusal-regex-negatives",
-      "rule": "Read every new refusal regex against everyday sentences and give it a negative test list.",
-      "evidence": "A fork floor threw away 'check whether the filter is clogged'; a retired matcher took 'I don't have time' as retired.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-30",
-      "last_relevant": "2026-10-30"
-    },
-    {
-      "id": "2026-10-30-look-series",
-      "rule": "A series of owner `look` reports on one control is one spec read latest-first.",
-      "evidence": "Six rail reports in two hours.",
-      "enforced_by": "prose",
-      "first_seen": "2026-10-30",
-      "last_relevant": "2026-10-30"
+      "last_relevant": "2026-12-30"
     },
     {
       "id": "2026-11-03-version-is-many-places",
@@ -498,6 +450,94 @@
       "enforced_by": "prose",
       "first_seen": "2026-12-25",
       "last_relevant": "2026-12-25"
+    },
+    {
+      "id": "2026-12-30-first-state-after-outage",
+      "rule": "The first state a device reports after an outage is not evidence that it moved, and a stamp right after a start is the start: judge both by what the history says before and where the state settles.",
+      "evidence": "Restart times shown as real changes (#3089, #3173, #3122) and blinds listed as closing (#3256); fixed in #1277, except #3256.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-named-cause-is-not-any-member",
+      "rule": "A scene, a group or a card about several things is judged by all of its members, never by any one of them, and its key is never built from the members' names.",
+      "evidence": "An Off scene lit over a lit lamp (#3258), a group reading 100% half closed (#3088), a group card that lost its answer when a member changed (#3134).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-missing-value-is-not-fine",
+      "rule": "A value nobody reported is said as not known: never as fine, never as the last value, never as a name.",
+      "evidence": "The Problem sensor said OK for an appliance never heard from (#3070), charts drew across hours with no reading (#3263), a fault with no name was worded as one.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-quote-once",
+      "rule": "Text that is shown as a quote is stored as fields (who, what, about what) and quoted once when it is shown; a sentence that already holds quotes is never wrapped in another pair.",
+      "evidence": "Learned facts read as quotes inside quotes about a report (#3083, #3253), across three review rounds.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-house-card-needs-code",
+      "rule": "grep Morph for a report's quoted words first: where the card is the house's own, the fix is a bold rule in `brain/morph/defaults/AGENTS.md` with short code to copy, because a rule in words alone did not hold.",
+      "evidence": "'A chart ends where its readings stop' was already a rule, without code, when #3263 was filed; #3084, #3087, #3168 to #3171 are the same kind.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-request-cache-loops",
+      "rule": "A cache keyed by a changing stamp drops its entry when the stamp moves and asks once for the new one, or every redraw asks again.",
+      "evidence": "A review of the restart times fix found an endless recorder request loop before it shipped (#1277).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-door-that-read-open-is-named",
+      "rule": "A fix that quiets a repeat or a glitch names what it folded when that is a door, a lock, water or smoke: quiet is never silent about safety.",
+      "evidence": "Two reviewers split over #3256: first a lone door listed as opened, then a folded one that nobody was told about.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-compare-pesticide-by-actives",
+      "rule": "Match a product label by its name and its active ingredients together, and never by brand: two products of one brand can hold different actives.",
+      "evidence": "A label check matched the wrong product of the same brand in the Garden batch (#1267).",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-canary-blames-a-plugin",
+      "rule": "When a canary blames a release for an error a third-party plugin logs, read the plugin's published jar before reverting, and leave the choice to the owner.",
+      "evidence": "Minecraft 1.22.5 was marked regressed over a database error that StellarProtect itself logs; the owner kept the release.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-reviewer-posts-nothing",
+      "rule": "A reviewer's and a fixer's prompt says to post nothing anywhere: in a project thread a subagent can see the tools that write to the owner.",
+      "evidence": "A reviewer wrote a stray line into the owner's thread on 29 December.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
+    },
+    {
+      "id": "2026-12-30-state-the-single-line",
+      "rule": "When a done_when says 'at most one', the brief for the fix says which row that is in every surrounding case (a restart, a burst), before the first review.",
+      "evidence": "#3256 failed its second review on two lines where the report allowed one, after a solo retry.",
+      "enforced_by": "prose",
+      "first_seen": "2026-12-30",
+      "last_relevant": "2026-12-30"
     }
   ],
   "retired": [
@@ -691,6 +731,78 @@
       "retired": {
         "on": "2026-12-21",
         "why": "not relevant to any run in 60 days"
+      }
+    },
+    {
+      "id": "2026-10-12-pkill-kills-the-shell",
+      "rule": "Never `pkill -f <pattern>` in the same Bash command as anything else, and never kill a process you did not start.",
+      "evidence": "The pattern matched the shell running the command (exit 144): three suite runs lost. 2026-10-27: a subagent's `pkill -f pytest` could kill another worktree's run.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-12",
+      "last_relevant": "2026-10-27",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "Folded into worktree-hygiene and the fixer brief; not relevant since October."
+      }
+    },
+    {
+      "id": "2026-10-23-fingerprint-split",
+      "rule": "Check whether one fault filed as two issues is a fingerprint split by moving wording, and say so to the house half.",
+      "evidence": "#358 and #365 looked like one fault.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-23",
+      "last_relevant": "2026-10-23",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "The signed block carries the fingerprint now, and no split has been seen for 60 days."
+      }
+    },
+    {
+      "id": "2026-10-27-find-chromium",
+      "rule": "Find Chromium with `ls /opt/pw-browsers` rather than a remembered path; in a cloud session browser tests need `BRAIN_CHROMIUM` set to the headless shell.",
+      "evidence": "The path moved to chromium-1243; the full browser hangs on --dump-dom in the cloud.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-27",
+      "last_relevant": "2026-10-27",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "The skill and CLAUDE.md say Playwright and Chromium are already installed."
+      }
+    },
+    {
+      "id": "2026-10-29-brief-names-files-if-they-exist",
+      "rule": "A subagent's brief says 'if it exists' for a file named only in an issue: the house's own copy is not in this repository.",
+      "evidence": "islandbar.js named from issue text did not exist here.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-29",
+      "last_relevant": "2026-10-29",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "Not relevant for 60 days; the skill says to hand over paths, and a fixer checks them."
+      }
+    },
+    {
+      "id": "2026-10-30-refusal-regex-negatives",
+      "rule": "Read every new refusal regex against everyday sentences and give it a negative test list.",
+      "evidence": "A fork floor threw away 'check whether the filter is clogged'; a retired matcher took 'I don't have time' as retired.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-30",
+      "last_relevant": "2026-10-30",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "The skill now says never to decide free text from a word list, and asks for a probe table."
+      }
+    },
+    {
+      "id": "2026-10-30-look-series",
+      "rule": "A series of owner `look` reports on one control is one spec read latest-first.",
+      "evidence": "Six rail reports in two hours.",
+      "enforced_by": "prose",
+      "first_seen": "2026-10-30",
+      "last_relevant": "2026-10-30",
+      "retired": {
+        "on": "2026-12-30",
+        "why": "Not relevant for 60 days."
       }
     }
   ],
