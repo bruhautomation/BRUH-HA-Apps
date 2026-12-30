@@ -675,7 +675,7 @@ function speakWords(level) {
     return "Nothing is said aloud at \u201cUrgent only\u201d: those alerts ring your phone instead. "
       + "To hear problems aloud, choose \u201cSerious problems too\u201d under What may notify you.";
   }
-  return "Serious problems that should not wait, such as an app that stopped or a nearly full disk, on "
+  return "Serious problems that should not wait, such as an app that crashed or a nearly full disk, on "
     + "the voice satellite in the room somebody is in and on your phone. Never in quiet hours. "
     + (level === "serious" ? "The most urgent alerts" : "The most urgent alerts and smaller problems")
     + " go to your phone only.";
