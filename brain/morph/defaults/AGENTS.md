@@ -1165,7 +1165,25 @@ that puts a name together is loaded on every page. The contract:
   border or fill, so nothing invites a tap it would not answer; give it a
   pill only when it does something, and then it is 40px.
 - **Text is 4.5:1 against what it sits on, in light and dark themes, a
-  button's own word included.** A filled button ("Start" on an amber or
+  button's own word included, and a card with a background of its own gives
+  its words and buttons their colours from that background.** A drawn sky, a
+  photo or a deep fill stays dark on a light page, where `--text` is dark too.
+  Set Morph's text variables once, on the element that has the background, by
+  how light it is now, so everything in it follows, and give each button
+  `color:inherit` (a browser's own button text follows the page):
+
+  ```js
+  // `dark`: whether the background is dark behind the words, not the page's theme
+  const ink = dark ? ["#FFFFFF", "#E3E8EE"] : ["#101316", "#2B3138"];
+  for (const v of ["--text", "--primary-text-color"]) sky.style.setProperty(v, ink[0]);
+  for (const v of ["--muted", "--quiet", "--secondary-text-color"]) sky.style.setProperty(v, ink[1]);
+  sky.style.color = "var(--text)";   // and in the card's style: button { color: inherit }
+  ```
+
+  Judge `dark` where the words are, at each colour the background takes through
+  the day. A middle tone where neither ink reaches 4.5:1 gets a plain dark layer
+  behind the words. A word button (Tune) and the icon beside it (refresh) are
+  one colour. A filled button ("Start" on an amber or
   peach fill) uses a text colour picked against that fill, checked in each
   theme, never the page's text colour by default. Take
   colours from the theme's variables (`--primary-text-color`,
