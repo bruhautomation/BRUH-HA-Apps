@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Photos</title>
+<!-- Relative URLs only: the Supervisor serves this page under
+     /api/hassio_ingress/<token>/ and absolute paths would escape it. -->
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v={{VERSION}}">
+</head>
+<body>
+<header class="topbar">
+  <div class="bar-in">
+    <div class="app-brand">
+      <img src="favicon.svg" alt="" class="app-icon">
+      <h1 class="app-name">BRUH Photos</h1>
+      <button type="button" class="version-link" data-changelog title="What's new">v{{VERSION}}</button>
+    </div>
+    <button type="button" class="btn primary" id="add" hidden>Add an album</button>
+  </div>
+</header>
+<main class="wrap" id="main"><p class="muted" id="loading">Opening your albums…</p></main>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<script src="changelog.js?v={{VERSION}}"></script>
+<script src="app.js?v={{VERSION}}"></script>
+</body>
+</html>

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.13
+
+### Changed
+
+- The dashboard card shows the print and its state first. A camera that sends no pictures is one line under it, such as "Camera off since Dec 26, 12:22 AM". Select it for what to check. (#3265)
+
+### Fixed
+
+- Printers no longer shows a second fan on an A1 or A1 mini, which has none. On a printer that has one it is called "Side fan" instead of "aux". (#3268)
+
 ## 0.7.12
 
 ### Changed

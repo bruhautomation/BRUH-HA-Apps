@@ -30,7 +30,6 @@ An automation acting on it restarts with Home Assistant's own action:
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -41,16 +40,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import TaskManagerEntity
+from .entity import TaskManagerEntity, when
 
 # With nothing else changed, `checked_at` is moved on this often.
 REFRESH_S = 300.0
-
-
-def _when(epoch):
-    if not isinstance(epoch, (int, float)):
-        return None
-    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="seconds")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
@@ -62,7 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
 def _episode(row: dict, whole: str) -> dict:
     return {"app": row.get("name"), "slug": row.get("slug"),
             "peak_percent": row.get("peak"), "percent_of": whole,
-            "start": _when(row.get("start")), "end": _when(row.get("end")),
+            "start": when(row.get("start")), "end": when(row.get("end")),
             "reason": row.get("reason")}
 
 
@@ -134,22 +127,22 @@ class RunawayBinarySensor(TaskManagerEntity, BinarySensorEntity):
             "rule": runaway.get("rule"),
             "not_counted": [{"name": a.get("name"), "slug": a.get("slug"),
                              "average_percent": a.get("average"), "percent_of": whole,
-                             "last_below": _when(a.get("last_below")),
+                             "last_below": when(a.get("last_below")),
                              "reason": a.get("reason")}
                             for a in _rows(runaway, "not_counted")],
             "reason": reason,
-            "checked_at": _when(runaway.get("checked_at")),
+            "checked_at": when(runaway.get("checked_at")),
         }
         if last:
             out["last_episode"] = _episode(last, whole)
         else:
             out["last_episode"] = None
-            out["none_since"] = _when(runaway.get("watching_since"))
+            out["none_since"] = when(runaway.get("watching_since"))
         if "recent" in runaway:  # not in the file of an older add-on
             out["recent_episodes"] = [_episode(r, whole) for r in _rows(runaway, "recent")]
             out["episodes_by_app"] = [
                 {"app": a.get("name"), "slug": a.get("slug"), "episodes": a.get("episodes")}
                 for a in _rows(runaway, "by_app")]
-            out["episodes_since"] = _when(runaway.get("recent_since"))
+            out["episodes_since"] = when(runaway.get("recent_since"))
             out["episodes_note"] = runaway.get("counts_note")
         return out

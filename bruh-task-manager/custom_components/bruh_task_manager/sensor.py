@@ -8,10 +8,11 @@ carries as its `reason`.
 
 Each sensor shows the reading it last chose to write, and a new reading is
 written only when it moved enough (publish.Throttle): a figure that changes
-by a tenth of a point every 15 seconds is history nobody reads. Busiest app,
-Most memory and Machine swap used are also rewritten every few minutes
+by a tenth of a point every 15 seconds is history nobody reads. The app
+sensors and Machine swap used are also rewritten every few minutes
 (`REFRESH_S`), so their lists, words and figures never lag the add-on by more
-than that. The busiest app
+than that. Busiest app and Busiest app CPU share one chosen reading (`_Shown`),
+so the name and the figure are always from the same one. The busiest app
 is chosen by the add-on from each app's CPU averaged over a few minutes
 (its busiest.py), and every CPU figure here about apps is that average; the
 top-ten lists are kept out of the recorder.
@@ -33,7 +34,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import TaskManagerEntity
+from .entity import TaskManagerEntity, when
 from .publish import Throttle
 
 # How often a sensor with lists and figures in its attributes is rewritten
@@ -46,24 +47,50 @@ QUIET = "Nothing notably busy"
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
                             add_entities: AddEntitiesCallback) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
+    busiest = _Shown(_busiest_reading, REFRESH_S)
     add_entities([
         MachineCpuSensor(coordinator, entry, "cpu"),
         MachineMemorySensor(coordinator, entry, "memory"),
         MachineSwapSensor(coordinator, entry, "swap"),
-        BusiestAppSensor(coordinator, entry, "busiest_app"),
-        BusiestAppCpuSensor(coordinator, entry, "busiest_app_cpu"),
+        BusiestAppSensor(coordinator, entry, "busiest_app", busiest),
+        BusiestAppCpuSensor(coordinator, entry, "busiest_app_cpu", busiest),
         MostMemorySensor(coordinator, entry, "most_memory"),
     ])
+
+
+class _Shown:
+    """The reading last chosen to be written. Entities that must agree are
+    given the same one: each asks about every update, and the first to ask
+    decides for all of them."""
+
+    def __init__(self, reading, refresh: float | None = None) -> None:
+        self._reading = reading  # data -> (number, key), what the throttle judges
+        self._throttle = Throttle(refresh=refresh)
+        self.data: dict = {}
+        self._asked: tuple | None = None
+        self._write = False
+
+    def consider(self, data: dict, available: bool) -> bool:
+        """Whether this update is written: a reading worth it, or a change of
+        availability. A new key (the app named) counts as a reading worth it."""
+        before = self._asked
+        if before is not None and before[0] is data and before[1] == available:
+            return self._write
+        self._asked = (data, available)
+        self._write = before is None or before[1] != available
+        if available:
+            value, key = self._reading(data)
+            if self._throttle.offer(value, time.monotonic(), key) or self._write:
+                self.data, self._write = data, True
+        return self._write
 
 
 class _Measured(TaskManagerEntity, SensorEntity):
     _refresh: float | None = None
 
-    def __init__(self, coordinator, entry, key: str) -> None:
+    def __init__(self, coordinator, entry, key: str, shown: _Shown | None = None) -> None:
         super().__init__(coordinator, entry, key)
-        self._throttle = Throttle(refresh=self._refresh)
-        self._shown: dict = {}
-        self._was_available: bool | None = None
+        self._shown = shown or _Shown(self._reading, self._refresh)
         self._consider()
 
     @property
@@ -73,22 +100,14 @@ class _Measured(TaskManagerEntity, SensorEntity):
     @property
     def shown(self) -> dict:
         """The coordinator's data as of the last reading written."""
-        return self._shown
+        return self._shown.data
 
     def _reading(self, data: dict):
         """(number, key) the throttle judges; a change of key always writes."""
         raise NotImplementedError
 
     def _consider(self) -> bool:
-        available = self.available
-        changed = available != self._was_available
-        self._was_available = available
-        if available:
-            value, key = self._reading(self.data)
-            if self._throttle.offer(value, time.monotonic(), key) or changed:
-                self._shown = self.data
-                return True
-        return changed
+        return self._shown.consider(self.data, self.available)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -225,6 +244,14 @@ def _busiest_cpu_row(data: dict) -> dict:
     return top[0] if top else {}
 
 
+def _busiest_reading(data: dict):
+    """What decides a write of Busiest app and Busiest app CPU: the figure
+    shown, and the app named (or that nothing is, or that it is not known)."""
+    if _cpu_gap(data):
+        return None, "unmeasured"
+    return _busiest_cpu_row(data).get("cpu"), _busiest(data).get("key")
+
+
 def _held_note(data: dict) -> str | None:
     """Says so when the app named is not the highest in `top` right now."""
     busiest, top = _busiest(data), data.get("top") or []
@@ -244,9 +271,8 @@ def _held_note(data: dict) -> str | None:
 class BusiestAppSensor(_Measured):
     _attr_name = "Busiest app"
     _attr_icon = "mdi:speedometer"
-    _refresh = REFRESH_S
     # Ten apps' figures change every reading; history keeps the name.
-    _unrecorded_attributes = frozenset({"top"})
+    _unrecorded_attributes = frozenset({"top", "checked_at"})
 
     @property
     def native_value(self):
@@ -255,11 +281,6 @@ class BusiestAppSensor(_Measured):
         if self.shown.get("busiest"):
             return _busiest(self.shown).get("name")
         return QUIET if self.shown.get("top") else None
-
-    def _reading(self, data: dict):
-        if _cpu_gap(data):
-            return None, "unmeasured"
-        return _busiest(data).get("cpu"), _busiest(data).get("key")
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -276,12 +297,14 @@ class BusiestAppSensor(_Measured):
             "note": None if reason else _held_note(self.shown),
             "reason": reason,
             "level": self.shown.get("level"),
+            "checked_at": when(self.shown.get("generated_at")),
         }
 
 
 class BusiestAppCpuSensor(_Measured):
     _attr_name = "Busiest app CPU"
     _attr_icon = "mdi:chart-line"
+    _unrecorded_attributes = frozenset({"checked_at"})
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
@@ -290,14 +313,12 @@ class BusiestAppCpuSensor(_Measured):
     def native_value(self):
         return _busiest_cpu_row(self.shown).get("cpu")
 
-    def _reading(self, data: dict):
-        return _busiest_cpu_row(data).get("cpu"), None
-
     @property
     def extra_state_attributes(self) -> dict:
         row = _busiest_cpu_row(self.shown)
         return {"app": row.get("name"), "slug": row.get("slug"),
-                "reason": _cpu_gap(self.shown)}
+                "reason": _cpu_gap(self.shown),
+                "checked_at": when(self.shown.get("generated_at"))}
 
 
 def _memory_gap(data: dict) -> str | None:

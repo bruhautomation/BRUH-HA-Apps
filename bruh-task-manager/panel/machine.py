@@ -99,9 +99,23 @@ def swap_state(machine: dict, free: float | None, was_short: bool = False) -> st
     return "full" if used >= NEARLY_FULL else "fine"
 
 
+def _watch(machine: dict, biggest) -> str:
+    """With little or no swap left: the level at which the verdict turns to
+    "short", and the app that is using the most memory until then."""
+    text = f" It needs attention once less than {LOW_FREE:.0f}% of memory is free"
+    if machine.get("swap_total"):
+        text += (f", or once {size(BUSY_RATE)} a second is read back from swap "
+                 f"with less than {ROOMY_FREE:.0f}% free")
+    if biggest:
+        name, held = biggest[0]
+        return f"{text}. {name} uses the most memory now ({size(held)})."
+    return (f"{text}. Which app uses the most memory is not known right now, "
+            "because not every app could be measured.")
+
+
 def swap_says(state: str, machine: dict, free: float | None, biggest=None) -> str:
     """The verdict in words: whether anything needs doing, why, and with
-    little or no swap left what to watch for. `biggest` is the apps
+    little or no swap left which app and what level to watch. `biggest` is the apps
     using the most memory as (name, bytes), or None when not every app could
     be measured: some of them ranked is not a ranking."""
     used, total = machine.get("swap_percent"), machine.get("swap_total")
@@ -135,7 +149,7 @@ def swap_says(state: str, machine: dict, free: float | None, biggest=None) -> st
         return text
     if state == "none":
         return (f"Nothing needs doing now: {room}. This machine has no swap to fall "
-                f"back on, so {closed}.")
+                f"back on, so {closed}." + _watch(machine, biggest))
     if not machine.get("swap_used"):
         return f"Nothing needs doing: {room}, and swap is empty."
     if back >= BUSY_RATE:
@@ -149,9 +163,9 @@ def swap_says(state: str, machine: dict, free: float | None, biggest=None) -> st
                   "put aside earlier that has hardly been needed since")
     text = f"Nothing needs doing now: {room}. Swap is {used:.0f}% full, {moving}."
     if state == "full":
-        text += f" Keep an eye on memory: with almost no swap left, {closed} too."
+        text += f" Keep an eye on memory: with almost no swap left, {closed} too." + _watch(machine, biggest)
     elif aside >= BUSY_RATE:
-        text += f" Keep an eye on memory: once swap is full, {closed} too."
+        text += f" Keep an eye on memory: once swap is full, {closed} too." + _watch(machine, biggest)
     return text
 
 

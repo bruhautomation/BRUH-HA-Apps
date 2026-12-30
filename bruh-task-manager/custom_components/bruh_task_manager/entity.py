@@ -1,11 +1,20 @@
 """The one device every entity hangs off."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, ENTITY_IDS
 from .coordinator import TaskManagerCoordinator
+
+
+def when(epoch) -> str | None:
+    """A time in the add-on's file, as an attribute carries it."""
+    if not isinstance(epoch, (int, float)):
+        return None
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="seconds")
 
 
 class TaskManagerEntity(CoordinatorEntity[TaskManagerCoordinator]):

@@ -230,7 +230,9 @@ Each printer is one card:
   line under the printer's name says how long ago the print ended. One that
   ended while the add-on was stopped, or while the printer was off the
   network, shows no time.
-- **Readings.** Nozzle, bed and chamber temperatures (always in °C) and the fans.
+- **Readings.** Nozzle, bed and chamber temperatures (always in °C), the part
+  fan, and the side fan on a printer that has one. A P1P or an X1 can have one
+  added: it is shown while it turns.
 - **AMS.** Every tray as a spool showing its colour, material, name and how
   much is left, the one feeding the nozzle marked *in use*, the AMS humidity
   (4 or 5 of 5 is worth drying), and the spool on the holder. Press a tray to
@@ -433,7 +435,8 @@ layer, temperatures and AMS trays (the one in use marked), with Pause/Resume,
 Stop (press twice), speed, the chamber light, Refresh, and Reconnect when the
 printer is not answering. Once a print is over, the card says to take the part
 off, with **Plate is clear** to press when it is; then it says *Ready*.
-`show_camera: false` leaves the camera out. With
+While the camera sends no picture, a line under the print says since when;
+press it for what to check. `show_camera: false` leaves the camera out. With
 print failure detection on it shows what detection is doing and, during an
 alert, what brAIn saw with Ignore and Pause (or Resume and Stop);
 `show_detection: false` leaves that out. A print that waits for a clear plate

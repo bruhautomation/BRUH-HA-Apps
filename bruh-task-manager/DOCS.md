@@ -28,7 +28,8 @@ last five minutes:
   restarting one of them helps.
 - **Nothing needs doing**: anything else. When almost no swap is left (or the
   machine has none), it also says what to watch for: if memory fills up too,
-  the system may close an app.
+  the system may close an app. It gives the level at which it changes to short
+  of memory, and names the app using the most memory now, with its size.
 - **Not known**: the first minute after the add-on starts, or when the
   machine does not say.
 
@@ -180,8 +181,8 @@ and it offers to set it up. The integration adds, on one *BRUH Task Manager* dev
 | Machine CPU | The whole machine's CPU, %, not this add-on's own |
 | Machine memory used | The whole machine's memory, % (used and total bytes as attributes) |
 | Machine swap used | The whole machine's swap, %. 0% on a machine without swap. Its attributes say whether that matters: `swap_state` (`fine`, `full`, `short` of memory, `none` or `unknown`), `swap_says` in words (also as `verdict`), `needs_attention` (true when the machine is short of memory), `held_by` and `apps` (the apps holding the most swap, with Level 2 on), how many bytes a second are read back from swap and put aside there, and used and total bytes |
-| Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet |
-| Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name as an attribute |
+| Busiest app | The app using the most CPU, averaged over the last five minutes, held steady: another app takes its place only after its average leads clearly for a few minutes, and when no app averages 5% of the machine it reads *Nothing notably busy* (short spikes over 5% do not count). Its slug, average CPU and memory, and the top ten by the same average (not kept in history), as attributes; while the app named is not the top of that list, a `note` says who is higher and why the name has not changed yet. `checked_at` is when the reading shown was taken |
+| Busiest app CPU | That app's CPU averaged over the same five minutes, % (while nothing is notably busy, the highest app's), with the app's name and `checked_at` as attributes. It is always from the same reading as Busiest app |
 | Most memory | The app using the most memory, with its size in MB and its share of the machine's memory, and the top ten by memory (not kept in history), as attributes |
 | Runaway app | On while an app is running away; the apps (with their slugs and why), the threshold, the time and the `rule` in words as attributes, and `not_counted`: any app whose average is over the limit but that is not running away, when it was last below the limit, and why it does not count. `last_episode` is the last app that ran away (peak, start, end), or `none_since` says since when none has. `recent_episodes` lists the newest ten of the last week (app, start, end, peak, reason; one still going has no end), `episodes_by_app` counts that whole week's for each app, one for each time the sensor turned on, `episodes_since` is when that count begins and `episodes_note` says what it leaves out (an episode in the list that began before then says so in its reason). `checked_at` is when the add-on last checked |
 
@@ -191,7 +192,7 @@ machine's, the app sensors are about your other apps. A new install gets ids lik
 gave it then (which can start with the device's area, if the device has one) until
 you rename it, so your automations keep working.
 
-Busiest app, Most memory and Machine swap used refresh their figures, lists and
+The three app sensors and Machine swap used refresh their figures, lists and
 words at least every five minutes, and sooner when they move clearly.
 
 The measurements go unavailable if the add-on stops measuring. The three
@@ -201,8 +202,8 @@ just started): a ranking that leaves an app out could name the wrong one. **Runa
 app** goes *unknown* rather than off, with the reason as an attribute,
 because "the add-on could not look" is not "nothing is running hot".
 The sensors write a new reading to history at most once a minute, and only
-when it moved by a point or more or the app it names changed, not every 15
-seconds.
+when it moved by a point or more, the app it names changed or the five-minute
+refresh is due, not every 15 seconds.
 
 An automation that restarts a runaway app uses Home Assistant's own action:
 

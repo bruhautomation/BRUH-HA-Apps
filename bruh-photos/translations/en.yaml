@@ -1,0 +1,12 @@
+---
+# Option labels and help text for BRUH Photos' configuration UI.
+configuration:
+  enable_ha_integration:
+    name: Home Assistant integration
+    description: >-
+      Deploy the companion integration: a photo count, the last sync, a
+      problem sensor and a Sync now button for each album.
+  log_level:
+    name: Log level
+    description: >-
+      Verbosity of the add-on's own logging. "info" is normal.
