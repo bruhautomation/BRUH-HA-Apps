@@ -761,7 +761,8 @@ that puts a name together is loaded on every page. The contract:
   (the state each had when brAIn was asked), and is out of date once one of
   them has another state now. What counts is a door, window, garage door,
   gate or lock, also when it answered then and is `unavailable` or `unknown`
-  now; a person; and a light or machine that went on or off. A measured
+  now; a person; a light or machine that went on or off; and a sensor or
+  helper that records a chore the text may name. A measured
   number, a time, motion and the weather do not, nor does a person, light or
   machine that is not answering now. Other text, and an answer with no
   `about_states`, is out of date once one of those the card shows has a
@@ -778,6 +779,16 @@ that puts a name together is loaded on every page. The contract:
   it open, or locked when nobody can tell. Either way, ask for a fresh one if
   the card can. A habit ("usually around 8") is never written as tonight's
   fact.
+- **Text brAIn writes for a card gives clock times, never a countdown, and
+  names a chore only while what records it says it is still to do.** It is read
+  for hours: "bedtime is in two hours" is wrong ten minutes later,
+  "bedtime is around 8:15" is not. Send `converse` the times themselves in
+  `context` ("Bedtime 8:15 PM"), never "in 2 h 50 min"; a countdown somebody
+  wants is one the card works out each time it draws, beside the text. For each
+  chore the text may raise (bins, washing, a plant), send the state of the
+  sensor or helper that records it, and its id in `entities`. One that is done
+  is not in the text, not even as "if the washing is still out", and once it is
+  done after the text was written the text is out of date (above).
 - **A household summary carries no housekeeping.** brAIn's own upkeep (an
   update, a restart Home Assistant or the add-on owes, sign-in, usage,
   brAIn's health) is never in a headline, an overview or a summary a card
