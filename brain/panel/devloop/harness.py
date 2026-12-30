@@ -28,6 +28,10 @@ what it shows (each entity with its state) rather than a guess at what Home
 Assistant would draw; a grid or a stack lays out its cards, each drawn as it
 would be alone.
 
+An icon is Home Assistant's own (`<ha-icon icon="mdi:…">`), drawn from the
+files it serves (`icons.py`), so a room's title and a house's card show the
+icon the live page shows.
+
 A BRUH card that does not come up is a box with one sentence saying why,
 and that sentence is the capture's error too (`window.__harnessFailed`). An
 app whose content no picture may hold draws its cards on made-up states
@@ -230,6 +234,68 @@ if (!customElements.get('ha-card')) customElements.define('ha-card', class exten
   attributeChangedCallback(_n, _o, v) { this.header = v; }
   set header(v) { this.shadowRoot.querySelector('.h').textContent = v || ''; }
 });
+// Home Assistant's icon elements, drawn from its own icon files (`icons.py`):
+// the names asked for in one moment are one question, counted like any other
+// so a picture waits for it. An icon Home Assistant does not have stays a gap
+// of its size, as it is there; one it did not send is said.
+const icons = new Map();
+let iconsWanted = null;
+function iconPath(name) {
+  if (!icons.has(name)) {
+    if (!iconsWanted) {
+      const batch = iconsWanted = { names: [] };
+      asking += 1;
+      batch.answer = new Promise((r) => setTimeout(r, 30)).then(() => {
+        iconsWanted = null;
+        return fetch(H + '/icons?names=' + encodeURIComponent(batch.names.join(',')));
+      }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).catch(() => {
+        const why = 'Icons are blank in this picture: Home Assistant did not send them.';
+        window.__harnessFailed = window.__harnessFailed || [];
+        if (!window.__harnessFailed.includes(why)) window.__harnessFailed.push(why);
+        return {};
+      }).finally(() => { asking -= 1; answeredAt = Date.now(); });
+    }
+    iconsWanted.names.push(name);
+    icons.set(name, iconsWanted.answer.then((b) => (b.paths || {})[name] || ''));
+  }
+  return icons.get(name);
+}
+class Icon extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host{display:inline-flex;align-items:center;justify-content:center;'
+      + 'position:relative;vertical-align:middle;fill:var(--icon-primary-color,currentcolor);'
+      + 'width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)}svg{width:100%;height:100%;display:block;pointer-events:none}'
+      + '</style><svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><path></path></svg>';
+  }
+  draw(d) { this.shadowRoot.querySelector('path').setAttribute('d', d || ''); }
+  async named(icon) {
+    this.asked = icon;
+    const [set, name] = String(icon || '').split(':');
+    const d = name && (set === 'mdi' || set === 'hass') ? await iconPath(name) : '';
+    if (this.asked === icon) this.draw(d);
+  }
+}
+const define = (tag, El) => { if (!customElements.get(tag)) customElements.define(tag, El); };
+define('ha-svg-icon', class extends Icon {
+  static get observedAttributes() { return ['path']; }
+  attributeChangedCallback(_n, _o, v) { this.path = v; }
+  get path() { return this._path; }
+  set path(v) { this._path = v; this.draw(v); }
+});
+define('ha-icon', class extends Icon {
+  static get observedAttributes() { return ['icon']; }
+  attributeChangedCallback(_n, _o, v) { this.icon = v; }
+  get icon() { return this._icon; }
+  set icon(v) { this._icon = v; this.named(v); }
+});
+define('ha-state-icon', class extends Icon {
+  static get observedAttributes() { return ['icon']; }
+  attributeChangedCallback(_n, _o, v) { this.icon = v; }
+  show() { const s = this._state; this.named(this._icon || (s && s.attributes && s.attributes.icon) || ''); }
+  set icon(v) { this._icon = v; this.show(); }
+  set stateObj(v) { this._state = v; this.show(); }
+});
 const box = (text) => {
   const el = document.createElement('div');
   el.className = 'missing';
@@ -384,8 +450,8 @@ async function reveal(el, id) {
 // What a phone cuts off or makes too small on each card asked for, by
 // Morph's own measure. What this page lacks is not a fault of the card: a box
 // standing in for a card it cannot draw is not measured (a card with nothing
-// else on it is left out of the answer), Home Assistant's icons are given the
-// room they take there, and a picture only Home Assistant serves is no broken one.
+// else on it is left out of the answer), and a picture only Home Assistant
+// serves is no broken one.
 function measured(el, ids, cardFaults) {
   const out = {};
   const deep = (n, sel) => [...n.querySelectorAll('*')].concat(n.shadowRoot ? [...n.shadowRoot.querySelectorAll('*')] : [])
@@ -394,10 +460,8 @@ function measured(el, ids, cardFaults) {
     const tile = el.shadowRoot.querySelector(`[data-tile="${CSS.escape(id)}"]`) || el.shadowRoot.querySelector(`[data-card="${CSS.escape(id)}"]`);
     if (!tile || !cardFaults) continue;
     const boxes = deep(tile, '.missing');
-    const icons = deep(tile, 'ha-icon, ha-state-icon, ha-svg-icon').filter((n) => !customElements.get(n.localName));
-    const was = [...boxes, ...icons].map((n) => [n, n.style.cssText]);
+    const was = boxes.map((n) => [n, n.style.cssText]);
     boxes.forEach((b) => { b.style.visibility = 'hidden'; });
-    icons.forEach((i) => { i.style.cssText += ';display:inline-block;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)'; });
     const faults = cardFaults(tile).filter((f) => f.k !== 'broken');
     was.forEach(([n, css]) => { n.style.cssText = css; });
     if (faults.length || !boxes.length) out[id] = faults;
@@ -439,7 +503,7 @@ window.__harnessReady = (async () => {
     await morphSettled(el);
     return;
   }
-  const failed = window.__harnessFailed = [];
+  const failed = window.__harnessFailed = window.__harnessFailed || [];
   const missing = (tag, why) => {
     failed.push(tag + ' could not be drawn: ' + why + '.');
     return box(failed[failed.length - 1]);
