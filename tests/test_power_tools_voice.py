@@ -214,6 +214,27 @@ class TestVoiceMayPlayButNeverDeleteALook(ByVoice):
                     "bruh_twinkly", service, {}, []))
 
 
+class TestVoiceNeverAddsOrRemovesAnAlbum(ByVoice):
+    """BRUH Photos by voice: how an album is doing, and a sync. An album comes
+    with a link and goes with its files, so the rest is typed."""
+
+    def test_adding_changing_and_removing_are_refused_in_the_tool_and_at_call_service(self):
+        for service, ask in (("add_album", {"action": "add", "link": "https://photos.app.goo.gl/abcdefgh"}),
+                             ("change_album", {"action": "change", "album": "Trip", "newest": 50}),
+                             ("remove_album", {"action": "remove", "album": "Trip", "photos": "remove"})):
+            with self.subTest(service=service):
+                self.assertIn("error", ha_mcp_server.handle_tool_call("photos_edit", ask))
+                self.assertIsNotNone(ha_mcp_server._voice_service_refusal("bruh_photos", service, {}, []))
+        self.assertEqual(self.calls, [])
+
+    def test_reading_and_syncing_reach_the_app(self):
+        ha_mcp_server.handle_tool_call("photos_status", {})
+        ha_mcp_server.handle_tool_call("photos_edit", {"action": "sync", "album": "Trip"})
+        self.assertEqual([c[1] for c in self.calls], ["get_albums", "sync_album"])
+        for service in ("get_albums", "sync_album", "stop_sync"):
+            self.assertIsNone(ha_mcp_server._voice_service_refusal("bruh_photos", service, {}, []))
+
+
 class TestVoiceShowsAScreenButNeverSetsOneUp(ByVoice):
     """BRUH Cast by voice: a page on a screen and back. Letting a screen in,
     its settings, the web pages and a picture of one are typed."""

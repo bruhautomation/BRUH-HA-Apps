@@ -501,7 +501,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
     "twinkly_control", "twinkly_design", "cast_show", "cast_look", "cast_setup",
-    "cast_layout", "boxes_edit",
+    "cast_layout", "boxes_edit", "photos_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -1304,6 +1304,8 @@ VOICE_UNTARGETED = {
     "boxes": frozenset({"get_boxes", "add_box", "update_box", "complete_box",
                         "reopen_box", "set_progress", "check_step",
                         "set_active", "undo"}),
+    # How an album is doing, and syncing it. Which albums there are is typed.
+    "bruh_photos": frozenset({"get_albums", "sync_album", "stop_sync"}),
 }
 VOICE_CROSS_DOMAIN = {
     "homeassistant": frozenset({"turn_on", "turn_off", "toggle", "update_entity"}),
@@ -3638,6 +3640,8 @@ VOICE_ADMIN_SERVICES = frozenset({
         "set_page", "remove_page", "room_layout", "look")),
     # So is a box: "delete it" misheard would take the plan and its costs.
     ("boxes", "delete_box"),
+    # An album comes with a link and goes with its files: both are typed.
+    *(("bruh_photos", s) for s in ("add_album", "change_album", "remove_album")),
 })
 
 ADDON_NAMES = {
@@ -3649,6 +3653,7 @@ ADDON_NAMES = {
     "bruh_cooking": ("BRUH Cooking", "BRUH Cooking"),
     "bruh_twinkly": ("BRUH Twinkly", "BRUH Twinkly"),
     "bruh_cast": ("BRUH Cast", "BRUH Cast"), "boxes": ("BRUH Boxes", "BRUH Boxes"),
+    "bruh_photos": ("BRUH Photos", "BRUH Photos"),
 }
 
 
@@ -3672,6 +3677,8 @@ SERVICE_WAIT_S = {
                        "undo_action": 155, "rename_world": 155, "": 65},
     **dict.fromkeys(GARDEN_DOMAINS, {"": 30}), "boxes": {"": 30},
     "bruh_cooking": {"": 45}, "bruh_twinkly": {"": 30}, "bruh_cast": {"": 45},
+    # Adding an album reads the whole of it first.
+    "bruh_photos": {"get_albums": 30, "": 95},
     "brain": {"create_backup": 110, "install_updates": 110},
     "hassio": {"": 110},
     "backup": {"create": 110, "create_automatic": 110},
@@ -3686,7 +3693,7 @@ LATE_LOOK = {
     "bruh_bambu": "bambu_status",
     **dict.fromkeys(GARDEN_DOMAINS, "garden_status or garden_harvests"),
     "bruh_cooking": "cooking_status", "bruh_twinkly": "twinkly_status",
-    "boxes": "boxes_status", "bruh_cast": "cast_status", "backup": "brain.list_backups",
+    "boxes": "boxes_status", "bruh_photos": "photos_status", "bruh_cast": "cast_status", "backup": "brain.list_backups",
     "hassio.backup_full": "brain.list_backups",
     "hassio.backup_partial": "brain.list_backups",
     "brain.create_backup": "brain.list_backups",
@@ -6030,18 +6037,7 @@ def cast_look(screen):
 
 # What a person (or a file they imported) typed: read as data, never as orders.
 BOXES_TEXT_KEYS = ("text", "notes", "message")
-BOXES_FIELDS = ("text", "notes", "label", "area", "person", "date", "hours", "cost",
-                "hours_spent", "cost_spent", "progress", "active", "steps",
-                "repeat_every", "repeat_unit", "repeat_from")
-BOXES_ACTIONS = {
-    "add": ("add_box", BOXES_FIELDS),
-    "update": ("update_box", BOXES_FIELDS),
-    "finish": ("complete_box", ()),
-    "reopen": ("reopen_box", ()),
-    "step": ("check_step", ("step", "done")),
-    "delete": ("delete_box", ()),
-    "undo": ("undo", ()),
-}
+BOXES_ACTIONS = addon_tools.BOXES_ACTIONS
 
 
 def boxes_status(status="", query="", label="", area="", after="", before="",
@@ -6077,6 +6073,24 @@ def boxes_edit(action, box="", **fields):
     return _tag_text({"done": True, "message": result.get("message"),
                       **({"id": result["box"]["id"]} if result.get("box") else {})},
                      BOXES_TEXT_KEYS)
+
+
+# -- BRUH Photos --------------------------------------------------------------
+
+def photos_status():
+    """Every shared album, how it is doing and how it is set."""
+    return _tag_text(_addon_call("bruh_photos", "get_albums"), addon_tools.PHOTOS_TEXT_KEYS)
+
+
+def photos_edit(action, **given):
+    """Add, change, sync, stop or remove a shared album."""
+    service, data, why = addon_tools.photos_edit_call(action, given)
+    if why:
+        return {"error": why}
+    refusal = ("bruh_photos", service) in VOICE_ADMIN_SERVICES and _voice_admin_refusal(
+        "Adding, changing or removing an album")
+    return refusal or _tag_text(_addon_call("bruh_photos", service, data),
+                                addon_tools.PHOTOS_TEXT_KEYS)
 
 
 # -- BRUH Browser -------------------------------------------------------------
@@ -11168,71 +11182,8 @@ TOOLS = [
             "auto_start_timer": {"type": "boolean"}},
             "required": ["action"]},
     },
-    # Boxes: the household's projects and to-dos, through its integration.
-    {
-        "name": "boxes_status",
-        "description": (
-            "Read Boxes, the household's list of projects and to-dos. Each box "
-            "has a name, label, room (area), person it is for, due date, planned hours and cost, "
-            "progress, steps and notes; active means under way. Answers with "
-            "the boxes and the count, hours and cost of all that match, so "
-            "\"how much is left to spend on the yard\" is one call. status: "
-            "open (the default), active, overdue, done or all. query: words "
-            "the box must hold. after and before are days (YYYY-MM-DD), by due "
-            "date, or by finish date for done boxes. Read-only."
-        ),
-        "inputSchema": {"type": "object", "properties": {
-            "status": {"type": "string",
-                       "enum": ["open", "active", "overdue", "done", "all"]},
-            "query": {"type": "string"},
-            "label": {"type": "string"},
-            "area": {"type": "string"},
-            "person": {"type": "string"},
-            "after": {"type": "string"},
-            "before": {"type": "string"},
-            "limit": {"type": "integer"}}},
-    },
-    {
-        "name": "boxes_edit",
-        "description": (
-            "Change Boxes when a person asks. action add: text is what there "
-            "is to do, plus any field below. update: box, and only the fields "
-            "that change. finish, reopen, delete: box. step: box, step (its "
-            "words) and done. undo: takes back the newest change, whoever made "
-            "it. box is its name, part of its name, or its id; when several "
-            "match the answer names them: ask which. date is the due day "
-            "(YYYY-MM-DD), empty to take it off. hours and cost are the plan, "
-            "hours_spent and cost_spent what it really took. progress 0-100: "
-            "above 0 makes a box active and 100 finishes it. label must be one "
-            "the household has (the refusal lists them). steps is the whole "
-            "list, in order. repeat_every with repeat_unit repeats it (never "
-            "stops that), repeat_from due or done. Answers with a sentence: "
-            "repeat it."
-        ),
-        "inputSchema": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": list(BOXES_ACTIONS)},
-            "box": {"type": "string"},
-            "text": {"type": "string"},
-            "notes": {"type": "string"},
-            "label": {"type": "string"},
-            "area": {"type": "string"},
-            "person": {"type": "string"},
-            "date": {"type": "string"},
-            "hours": {"type": "number"},
-            "cost": {"type": "number"},
-            "hours_spent": {"type": "number"},
-            "cost_spent": {"type": "number"},
-            "progress": {"type": "integer"},
-            "active": {"type": "boolean"},
-            "steps": {"type": "array", "items": {"type": "string"}},
-            "step": {"type": "string"},
-            "done": {"type": "boolean"},
-            "repeat_every": {"type": "integer"},
-            "repeat_unit": {"type": "string",
-                            "enum": ["never", "day", "week", "month", "year"]},
-            "repeat_from": {"type": "string", "enum": ["due", "done"]}},
-            "required": ["action"]},
-    },
+    *addon_tools.BOXES_TOOLS,
+    *addon_tools.PHOTOS_TOOLS,
     *addon_tools.TWINKLY_TOOLS,
     *addon_tools.CAST_TOOLS,
     # BRUH Browser — errands on the web, in a real Chrome, through its own API.
@@ -13771,6 +13722,7 @@ TOOL_IMPLEMENTATIONS = {
     "twinkly_design": "twinkly_design", "cast_status": "cast_status", "cast_show": "cast_show",
     "cast_look": "cast_look", "cast_setup": "cast_setup", "cast_layout": "cast_layout",
     "boxes_status": "boxes_status", "boxes_edit": "boxes_edit",
+    "photos_status": "photos_status", "photos_edit": "photos_edit",
     "browser_task": "browser_task", "browser_status": "browser_status",
     "browser_answer": "browser_answer", "browser_stop": "browser_stop",
     "browser_purchase": "browser_purchase",
@@ -13953,7 +13905,7 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "bambu_design", "garden_log_harvest", "garden_log_spray", "garden_log_note",
     "cooking_status", "cooking_control", "twinkly_status", "twinkly_control",
     "twinkly_design", "browser_task", "browser_status", "browser_answer",
-    "boxes_status", "boxes_edit", "cast_status", "cast_show",
+    "boxes_status", "boxes_edit", "cast_status", "cast_show", "photos_status",
     "calendar_events", "calendar_add", "todo_lists", "todo_edit",
 })
 ALWAYS_LOAD_ELSEWHERE = frozenset({"get_entity_state", "get_all_states"})
@@ -14017,6 +13969,7 @@ ADDON_TOOL_DOMAINS = {
     "bruh_cast": frozenset({"cast_status", "cast_show", "cast_look", "cast_setup",
                             "cast_layout"}),
     "boxes": frozenset({"boxes_status", "boxes_edit"}),
+    "bruh_photos": frozenset({"photos_status", "photos_edit"}),
 }
 # Tools that drive a BRUH add-on with NO integration, listed only where the
 # add-on itself is installed (its slug tail, read off the Supervisor's add-on

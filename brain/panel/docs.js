@@ -5365,6 +5365,9 @@ agents may do all of it, except buying.
   draws: "make the fan dial bigger", "add a page for the TV", "undo that".
 - **Projects (BRUH Boxes).** "What's overdue?", "add order gravel for Saturday", "I
   finished the shed, it took 46 hours". Deleting a box is typed, never by voice.
+- **Shared photo albums (BRUH Photos).** "Did the photo frame album sync?", "sync
+  the holiday album", "add this album: ‹link›". Adding, changing and removing an
+  album is typed, never by voice.
 - **The garden (BRUH Garden).** "Log two pounds of tomatoes", "how many apples did we
   get this year?" By voice you log a harvest, a spray or a note and ask what was
   picked; queueing a spray, the stock and a new crop are typed.

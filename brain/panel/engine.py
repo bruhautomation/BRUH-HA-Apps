@@ -892,6 +892,8 @@ ANALYST_TOOLS = [
     f"{MCP}cast_status",
     # Boxes, the reading half: what the household has planned.
     f"{MCP}boxes_status",
+    # BRUH Photos, the reading half: the shared albums and how each synced.
+    f"{MCP}photos_status",
     # BRUH Browser, the reading half: how an errand on the web went.
     f"{MCP}browser_status",
 ]
@@ -982,6 +984,8 @@ ANALYST_DENIED = [
     f"{MCP}cast_show", f"{MCP}cast_setup", f"{MCP}cast_look", f"{MCP}cast_layout",
     # The household's own list: a run nobody asked puts nothing on it.
     f"{MCP}boxes_edit",
+    # A shared album: added with a link a person gave, removed with its files.
+    f"{MCP}photos_edit",
     # The calendars and the to-do lists. The reads are denied too: what brAIn
     # may read of a calendar with nobody asking is ticked in ⚙ › Sources
     # (`occasions.py`), and a list is the household's own.

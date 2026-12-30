@@ -308,3 +308,164 @@ def cast_layout_answer(result):
     """A layout's answer, with its picture as one."""
     picture = result.pop("picture", "")
     return {"_mcp_image": {"data": picture, "mimeType": "image/png"}, **result} if picture else result
+
+
+BOXES_FIELDS = ("text", "notes", "label", "area", "person", "date", "hours", "cost",
+                "hours_spent", "cost_spent", "progress", "active", "steps",
+                "repeat_every", "repeat_unit", "repeat_from")
+BOXES_ACTIONS = {
+    "add": ("add_box", BOXES_FIELDS),
+    "update": ("update_box", BOXES_FIELDS),
+    "finish": ("complete_box", ()),
+    "reopen": ("reopen_box", ()),
+    "step": ("check_step", ("step", "done")),
+    "delete": ("delete_box", ()),
+    "undo": ("undo", ()),
+}
+
+BOXES_TOOLS = [
+    # Boxes: the household's projects and to-dos, through its integration.
+    {
+        "name": "boxes_status",
+        "description": (
+            "Read Boxes, the household's list of projects and to-dos. Each box "
+            "has a name, label, room (area), person it is for, due date, planned hours and cost, "
+            "progress, steps and notes; active means under way. Answers with "
+            "the boxes and the count, hours and cost of all that match, so "
+            "\"how much is left to spend on the yard\" is one call. status: "
+            "open (the default), active, overdue, done or all. query: words "
+            "the box must hold. after and before are days (YYYY-MM-DD), by due "
+            "date, or by finish date for done boxes. Read-only."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "status": {"type": "string",
+                       "enum": ["open", "active", "overdue", "done", "all"]},
+            "query": {"type": "string"},
+            "label": {"type": "string"},
+            "area": {"type": "string"},
+            "person": {"type": "string"},
+            "after": {"type": "string"},
+            "before": {"type": "string"},
+            "limit": {"type": "integer"}}},
+    },
+    {
+        "name": "boxes_edit",
+        "description": (
+            "Change Boxes when a person asks. action add: text is what there "
+            "is to do, plus any field below. update: box, and only the fields "
+            "that change. finish, reopen, delete: box. step: box, step (its "
+            "words) and done. undo: takes back the newest change, whoever made "
+            "it. box is its name, part of its name, or its id; when several "
+            "match the answer names them: ask which. date is the due day "
+            "(YYYY-MM-DD), empty to take it off. hours and cost are the plan, "
+            "hours_spent and cost_spent what it really took. progress 0-100: "
+            "above 0 makes a box active and 100 finishes it. label must be one "
+            "the household has (the refusal lists them). steps is the whole "
+            "list, in order. repeat_every with repeat_unit repeats it (never "
+            "stops that), repeat_from due or done. Answers with a sentence: "
+            "repeat it."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": list(BOXES_ACTIONS)},
+            "box": {"type": "string"},
+            "text": {"type": "string"},
+            "notes": {"type": "string"},
+            "label": {"type": "string"},
+            "area": {"type": "string"},
+            "person": {"type": "string"},
+            "date": {"type": "string"},
+            "hours": {"type": "number"},
+            "cost": {"type": "number"},
+            "hours_spent": {"type": "number"},
+            "cost_spent": {"type": "number"},
+            "progress": {"type": "integer"},
+            "active": {"type": "boolean"},
+            "steps": {"type": "array", "items": {"type": "string"}},
+            "step": {"type": "string"},
+            "done": {"type": "boolean"},
+            "repeat_every": {"type": "integer"},
+            "repeat_unit": {"type": "string",
+                            "enum": ["never", "day", "week", "month", "year"]},
+            "repeat_from": {"type": "string", "enum": ["due", "done"]}},
+            "required": ["action"]},
+    },
+]
+
+# BRUH Photos: shared albums copied into the media folder.
+PHOTOS_ACTIONS = {
+    "add": ("add_album", ("link",)),
+    "change": ("change_album", ("album",)),
+    "sync": ("sync_album", ()),
+    "stop": ("stop_sync", ("album",)),
+    "remove": ("remove_album", ("album",)),
+}
+PHOTOS_SETTINGS = ("name", "folder", "size", "newest", "videos", "sync", "when_removed")
+# An album's name and folder are whoever shared it's words.
+PHOTOS_TEXT_KEYS = ("name", "folder", "message", "problem")
+
+PHOTOS_TOOLS = [
+    {
+        "name": "photos_status",
+        "description": (
+            "BRUH Photos' albums: shared albums from Google Photos and iCloud "
+            "copied into Home Assistant's media folder. Each one's name, how "
+            "many photos and videos are saved, the folder, whether it is "
+            "syncing, the last and next sync, the problem if there is one, and "
+            "its settings. An album's link is never included. Read-only."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "photos_edit",
+        "description": (
+            "Change BRUH Photos when a person asks. action add: link is the "
+            "album's shared link as the person gave it, plus any setting "
+            "below; never add a link nobody gave you. change: album, and only "
+            "the settings that change. sync: album, or every album when it is "
+            "left out. stop: stops a sync that is running. remove: takes the "
+            "album off the list; photos keep (the default) leaves the files, "
+            "remove deletes them after 30 days, so only when the person says "
+            "to. album is its name, part of it, or its id; when several match "
+            "the answer names them: ask which. Settings: name, folder (inside "
+            "media), size (original, large up to 3840 pixels, medium up to "
+            "1920), newest (0 is all of them), videos, sync, when_removed "
+            "(what happens here to a photo that leaves the album). Answers "
+            "with a sentence: repeat it."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": list(PHOTOS_ACTIONS)},
+            "album": {"type": "string"},
+            "link": {"type": "string"},
+            "name": {"type": "string"},
+            "folder": {"type": "string"},
+            "size": {"type": "string", "enum": ["original", "large", "medium"]},
+            "newest": {"type": "integer", "enum": [0, 50, 100, 250, 500, 1000]},
+            "videos": {"type": "boolean"},
+            "sync": {"type": "string",
+                     "enum": ["hourly", "every_6_hours", "daily", "when_asked"]},
+            "when_removed": {"type": "string", "enum": ["remove", "keep"]},
+            "photos": {"type": "string", "enum": ["keep", "remove"]}},
+            "required": ["action"]},
+    },
+]
+
+
+def photos_edit_call(action, given):
+    """(service, data, why not) for one photos_edit."""
+    action = str(action or "").strip().lower()
+    if action not in PHOTOS_ACTIONS:
+        return "", {}, "action is one of " + ", ".join(PHOTOS_ACTIONS) + "."
+    service, needs = PHOTOS_ACTIONS[action]
+    data = {k: v for k, v in given.items() if v not in (None, "")}
+    for key in needs:
+        if not data.get(key):
+            return "", {}, ("Which album? photos_status lists them." if key == "album"
+                            else "It needs the album's shared link.")
+    takes = {*needs, *{"add": PHOTOS_SETTINGS, "change": PHOTOS_SETTINGS,
+                       "sync": ("album",), "remove": ("photos",)}.get(action, ())}
+    stray = sorted(set(data) - takes)
+    if stray:
+        return "", {}, f"{action} does not take {', '.join(stray)}."
+    if action == "change" and len(data) == 1:
+        return "", {}, "Say what to change."
+    return service, data, ""

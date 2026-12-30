@@ -162,3 +162,14 @@ def test_only_googles_and_apples_addresses_are_asked(app, link):
     with pytest.raises(sources.SourceError):
         sources.parse_link(link)
     assert not sources.allowed("google", link) and not sources.allowed("icloud", link)
+
+
+def test_the_log_never_names_an_album(app, caplog):
+    """brAIn's development loop can file a log's errors outside the house."""
+    app.shared, app.broken = ["a", "b"], {"b"}
+    app.add(name="Emma turns six", folder="frames/emma")
+    with caplog.at_level("INFO", logger="photos"):
+        app.sync()
+        app.albums.path = lambda *_a: (_ for _ in ()).throw(OSError(5, "I/O error", "/media/frames/emma"))
+        app.sync()
+    assert "Album 1" in caplog.text and "emma" not in caplog.text.lower()

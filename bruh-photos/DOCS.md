@@ -57,6 +57,29 @@ once, then add it under **Settings › Devices & services**. Each album gets:
 | Sync problem | On when the last sync failed, with the reason |
 | Sync now | A button that syncs the album |
 
+### Actions
+
+| Action | What it does |
+|---|---|
+| `bruh_photos.get_albums` | Answers with every album: its photo count, folder, last sync, problem and settings. Never its link |
+| `bruh_photos.sync_album` | Syncs `album`, or every album when you leave it out |
+| `bruh_photos.stop_sync` | Stops a sync of `album` that is running |
+| `bruh_photos.add_album` | Adds the album at `link`, with any of the settings below |
+| `bruh_photos.change_album` | Changes the settings you give for `album`, then syncs it |
+| `bruh_photos.remove_album` | Takes `album` off the list. `photos: keep` (the default) leaves the files, `remove` deletes them after 30 days |
+
+`album` is its name, part of its name, or its id. The settings are `name`,
+`folder`, `size` (`original`, `large`, `medium`), `newest` (0 for all, 50, 100,
+250, 500 or 1000), `videos`, `sync` (`hourly`, `every_6_hours`, `daily`,
+`when_asked`) and `when_removed` (`remove`, `keep`). Adding, changing and
+removing an album needs an administrator; an automation may do it too.
+
+### With brAIn
+
+BRUH Photos does not need brAIn. With both installed, you can ask brAIn how your
+albums are doing, or to add, change, sync or remove one. By voice it only reads
+and syncs.
+
 ## App options
 
 | Option | What it does | Default |

@@ -71,6 +71,8 @@ CATALOG: tuple[dict, ...] = (
     {"key": "bruh-cast", "name": "BRUH Cast", "dir": "bruh-cast/",
      "domain": "bruh_cast"},
     {"key": "boxes", "name": "Boxes", "dir": "boxes/", "domain": "boxes"},
+    {"key": "bruh-photos", "name": "BRUH Photos", "dir": "bruh-photos/",
+     "domain": "bruh_photos"},
     # No integration: its faults are its Supervisor state and its own log.
     {"key": "bruh-browser", "name": "BRUH Browser", "dir": "bruh-browser/",
      "domain": ""},

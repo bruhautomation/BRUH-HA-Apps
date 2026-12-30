@@ -161,7 +161,7 @@ def test_photos_shows_another_app_nothing():
 
 
 @pytest.mark.parametrize("app, variable, action", [
-    ("bruh-photos", "PHOTOS_TOKEN_FILE", "/api/ha/sync"),
+    ("bruh-photos", "PHOTOS_TOKEN_FILE", "/api/ha/action"),
     ("boxes", "BOXES_TOKEN_FILE", "/api/ha/act"),
     ("bruh-twinkly", "TWINKLY_TOKEN_FILE", "/api/ha/action"),
     ("bruh-cast", "CAST_TOKEN_FILE", "/api/ha/do/show")])

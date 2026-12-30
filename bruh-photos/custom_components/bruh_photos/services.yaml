@@ -1,0 +1,118 @@
+# Names and descriptions are in strings.json.
+get_albums:
+sync_album:
+  fields:
+    album:
+      selector:
+        text:
+stop_sync:
+  fields:
+    album:
+      required: true
+      selector:
+        text:
+add_album:
+  fields:
+    link:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    folder:
+      selector:
+        text:
+    size:
+      selector:
+        select:
+          options:
+          - original
+          - large
+          - medium
+    newest:
+      selector:
+        select:
+          options:
+          - '0'
+          - '50'
+          - '100'
+          - '250'
+          - '500'
+          - '1000'
+    videos:
+      selector:
+        boolean:
+    sync:
+      selector:
+        select:
+          options:
+          - hourly
+          - every_6_hours
+          - daily
+          - when_asked
+    when_removed:
+      selector:
+        select:
+          options:
+          - remove
+          - keep
+change_album:
+  fields:
+    album:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    folder:
+      selector:
+        text:
+    size:
+      selector:
+        select:
+          options:
+          - original
+          - large
+          - medium
+    newest:
+      selector:
+        select:
+          options:
+          - '0'
+          - '50'
+          - '100'
+          - '250'
+          - '500'
+          - '1000'
+    videos:
+      selector:
+        boolean:
+    sync:
+      selector:
+        select:
+          options:
+          - hourly
+          - every_6_hours
+          - daily
+          - when_asked
+    when_removed:
+      selector:
+        select:
+          options:
+          - remove
+          - keep
+remove_album:
+  fields:
+    album:
+      required: true
+      selector:
+        text:
+    photos:
+      default: keep
+      selector:
+        select:
+          options:
+          - keep
+          - remove

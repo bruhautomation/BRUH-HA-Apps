@@ -20,11 +20,11 @@
  "brain/run.sh": 3000,
  "bright/panel/app.js": 8300,
  "bright/panel/server.py": 4000,
- "bruh-bambu-studio/panel/app.js": 2400,
+ "bruh-bambu-studio/panel/app.js": 2200,
  "bruh-bambu-studio/panel/server.py": 2400,
  "bruh-minecraft-server/panel/app.js": 2900,
  "bruh-minecraft-server/panel/companion.py": 2800,
  "bruh-minecraft-server/panel/server.py": 5400,
- "bruh-print/panel/app.js": 4100,
+ "bruh-print/panel/app.js": 3900,
  "bruh-print/panel/server.py": 2400
 }

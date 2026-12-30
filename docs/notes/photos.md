@@ -28,8 +28,9 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 
 - The page shows the family's photos and the links to their albums, so `guard` refuses other apps even a read, like Boxes. `/api/ha/summary` never carries a link.
 - An album that is gone from a good answer takes its device out of the registry (`__init__.py`, `drop_removed`), before the platforms add anything: a device left behind holds its entity names, and the same album added again was `_2`. An app that does not answer removes nothing.
-- The integration has no services: pressing an album's **Sync now** button is the action, and the photo count going up is the event.
-- brAIn does not list this app yet (`devloop/siblings.py`, `checks/audit.py` `OWN_DOMAINS`), which needs a brAIn release. It should never photograph the page.
+- **The actions are the page's own** (`services.py`, `/api/ha/action`), answered in a sentence. Reading and syncing is anybody's; adding, changing and removing is an administrator's, or an automation's. The photo count going up is the event.
+- **This app never depends on brAIn** (the owner's rule). brAIn calls the actions when both are there (`photos_status`, `photos_edit`); nothing here may look for it, wait for it or need it.
+- **The log never holds an album's name or folder** (`Albums._place`): brAIn's development loop files a log's errors, with the lines around them, outside the house. It never photographs the page, so there is no row for it in `screen_targets.PANELS`.
 
 ## Untested
 

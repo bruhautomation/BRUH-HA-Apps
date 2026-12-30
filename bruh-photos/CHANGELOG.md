@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- Home Assistant actions that do what the page does: `bruh_photos.get_albums`, `sync_album`, `stop_sync`, `add_album`, `change_album` and `remove_album`. Use them in automations and scripts. Adding, changing and removing an album needs an administrator. Restart Home Assistant once to load them.
+- With brAIn installed, you can ask it to manage your albums. BRUH Photos works the same without it.
+
+### Changed
+
+- The app's log calls an album by its place in the list, such as Album 1, instead of its name and folder.
+
 ## 0.1.1
 
 ### Fixed

@@ -137,6 +137,27 @@ class Albums:
             raise Refused("There is no such album.")
         return self.albums[album_id]
 
+    def find(self, said) -> dict:
+        """The album a person means: its id, its name or part of its name."""
+        said = " ".join(str(said or "").split())
+        if said in self.albums:
+            return self.albums[said]
+        low, every = said.casefold(), list(self.albums.values())
+        hits = ([a for a in every if a["name"].casefold() == low]
+                or [a for a in every if low and low in a["name"].casefold()])
+        if len(hits) == 1:
+            return hits[0]
+        if not every:
+            raise Refused("There are no albums yet.")
+        names = ", ".join(a["name"] for a in hits or every)
+        raise Refused(f"Which album: {names}?" if hits else f"There is no album called that. There is {names}.")
+
+    def _place(self, album: dict) -> str:
+        """An album as the log calls it. brAIn's development loop can send
+        a log's errors, with the lines around them, out of the house, so no
+        album's name or folder is written there."""
+        return f"Album {list(self.albums).index(album['id']) + 1}" if album["id"] in self.albums else "An album"
+
     def save(self, album_id: str = "") -> None:
         if album_id:
             write_json(self._items_file(album_id), self.items[album_id])
@@ -304,14 +325,14 @@ class Albums:
             except OSError as err:
                 problem = f"The photos could not be saved in media/{album['folder']}: {err.strerror or err}."
             except Exception:  # noqa: BLE001 - the page needs a sentence, the log the trace
-                _LOG.exception("Syncing %s failed", album["name"])
+                _LOG.exception("%s: the sync failed", self._place(album))
                 problem = "Something went wrong. The app's log says what."
             finally:
                 self.doing.pop(album_id, None)
             if problem:
                 if not album.get("problem"):
                     album["problem_since"] = time.time()
-                _LOG.warning("%s: %s", album["name"], problem)
+                _LOG.warning("%s: %s", self._place(album), problem.replace(album["folder"], "(its folder)"))
             else:
                 album["synced"] = time.time()
                 album.pop("problem_since", None)
@@ -336,8 +357,7 @@ class Albums:
         gone = await in_thread(self._leave, album, found, {i.key for i in items})
         album["last"] = {"added": added, "removed": gone, "at": time.time()}
         if added or gone:
-            _LOG.info("%s: %d added, %d removed, %d in media/%s", album["name"], added, gone, len(have),
-                      album["folder"])
+            _LOG.info("%s: %d added, %d removed, %d in its folder", self._place(album), added, gone, len(have))
         if stopped:
             return stopped
         if failed:
