@@ -12,8 +12,8 @@ from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.loader import async_get_integration
@@ -49,6 +49,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = PhotosCoordinator(hass, client)
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
+
+    @callback
+    def drop_removed() -> None:
+        """An album removed in the panel takes its device along. Left behind,
+        it holds its entity names, and the same album added again gets `_2`."""
+        if coordinator.away or not coordinator.last_update_success or "albums" not in (coordinator.data or {}):
+            return
+        registry = dr.async_get(hass)
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+            if not any(coordinator.album(ident) for domain, ident in device.identifiers if domain == DOMAIN):
+                registry.async_remove_device(device.id)
+
+    # Before the platforms listen, so the names are free when they add.
+    drop_removed()
+    entry.async_on_unload(coordinator.async_add_listener(drop_removed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

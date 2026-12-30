@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+### Fixed
+
+- An album you remove takes its device out of Home Assistant too. It stayed there as unavailable, and adding the same album again gave its entities names ending in `_2`. Restart Home Assistant once to load this.
+
 ## 0.1.0
 
 ### Added

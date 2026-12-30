@@ -27,10 +27,11 @@ Part of the project notes (see `CLAUDE.md` › *Where the notes are*). Read this
 ## The page and the integration
 
 - The page shows the family's photos and the links to their albums, so `guard` refuses other apps even a read, like Boxes. `/api/ha/summary` never carries a link.
+- An album that is gone from a good answer takes its device out of the registry (`__init__.py`, `drop_removed`), before the platforms add anything: a device left behind holds its entity names, and the same album added again was `_2`. An app that does not answer removes nothing.
 - The integration has no services: pressing an album's **Sync now** button is the action, and the photo count going up is the event.
 - brAIn does not list this app yet (`devloop/siblings.py`, `checks/audit.py` `OWN_DOMAINS`), which needs a brAIn release. It should never photograph the page.
 
 ## Untested
 
-- The image was built and run in the session that wrote it, with a stand-in for the Supervisor. The discovery tile, AppArmor and network storage under `/media` have not been seen on a real one.
+- Installed on a real Home Assistant on the day of the first release: the AppArmor profile, discovery and the sidebar page work there. Network storage under `/media` has not been tried.
 - Google may send a browser in the EU to a consent page first. That is answered with a sentence, not handled.
