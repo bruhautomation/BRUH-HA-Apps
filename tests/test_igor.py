@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""brAIn manages OpenIgor, and only as far as the household lets it.
+"""brAIn manages Igor, and only as far as the household lets it.
 
-A real HTTP server on loopback stands in for OpenIgor's app, with the shapes
+A real HTTP server on loopback stands in for Igor's app, with the shapes
 its API answers in, and the Supervisor's two answers are put in front of it.
 What is held here: where the app is missing, stopped or without a key it is a
-sentence and nothing else; the key reaches OpenIgor and nobody else; a name
+sentence and nothing else; the key reaches Igor and nobody else; a name
 that could be two devices is a question; a voice agent changes nothing; and a
 layout never newly puts something protected on a screen.
 """
@@ -52,7 +52,7 @@ def device(ident, name, room, screen=True, **more):
 
 
 class Fake(BaseHTTPRequestHandler):
-    """OpenIgor's app, as far as brAIn uses it."""
+    """Igor's app, as far as brAIn uses it."""
 
     def log_message(self, *_args):
         pass
@@ -95,7 +95,7 @@ class Fake(BaseHTTPRequestHandler):
         if path == "/api/add" or re.match(r"/api/(find|name|update)/", path):
             return self.reply(b"")
         verb = path.rpartition("/")[2]
-        # The fake's text is the layout as JSON, which OpenIgor takes as well.
+        # The fake's text is the layout as JSON, which Igor takes as well.
         doc = body.get("doc") or (json.loads(body["text"]) if body.get("text") else None)
         kept = panels.get(body.get("id"))
         if verb == "starter":
@@ -109,7 +109,7 @@ class Fake(BaseHTTPRequestHandler):
                 return self.reply(house["mute"])
             doc = doc or kept["doc"]
             named = set(re.findall(r"\b(?:lock|scene|cover|switch|light)\.\w+", json.dumps(doc)))
-            # What only OpenIgor knows, and as it does: with no word of the
+            # What only Igor knows, and as it does: with no word of the
             # name of the panel, which can be the only one to say the room.
             # Nothing at all is null.
             return self.reply(sorted(named.union(*(
@@ -141,7 +141,7 @@ class Fake(BaseHTTPRequestHandler):
         return self.reply({"error": "404 page not found"}, 404)
 
 
-class OpenIgor(unittest.TestCase):
+class Igor(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
@@ -163,7 +163,7 @@ class OpenIgor(unittest.TestCase):
                        "before": {"pages": [{"parts": [SLIDE]}]}},
                 "p2": {"id": "p2", "name": "Hall", "theme": "", "used": [], "undo": False,
                        "doc": {"pages": [{"parts": [SLIDE]}]}}}}
-        self.row = {"slug": "0a1b2c3d_openigor", "name": "OpenIgor", "state": "started"}
+        self.row = {"slug": "0a1b2c3d_openigor", "name": "Igor", "state": "started"}
         self.options = {"brain_key": KEY}
         self.rows = [self.row]
         self.put(igor_tools, PORT=self.server.server_address[1])
@@ -203,7 +203,7 @@ class OpenIgor(unittest.TestCase):
                 and p.rpartition("/")[2] not in ("text", "read", "starter", "picture", "uses", "before")]
 
 
-class TestWhereItIs(OpenIgor):
+class TestWhereItIs(Igor):
     def test_a_house_without_it_is_offered_none_of_it(self):
         for rows in ([], [{"slug": "x_openigor", "name": "Something else", "state": "started"}]):
             self.rows = rows
@@ -216,12 +216,17 @@ class TestWhereItIs(OpenIgor):
             names = {t["name"] for t in mcp.tools_for_channel()}
             self.assertEqual(igor_tools.TOOL_NAMES & names, igor_tools.TOOL_NAMES if there else set())
 
+    def test_the_app_is_found_by_the_name_it_has_and_the_one_it_had(self):
+        for name in ("Igor", "OpenIgor", ""):
+            self.row["name"] = name
+            self.assertNotIn("error", self.call("igor_status"), name)
+
     def test_stopped_without_a_key_with_a_wrong_one_or_gone_is_a_sentence(self):
         self.row["state"] = "stopped"
         self.refused("igor_status", "stopped", "start it")
         self.row["state"] = "started"
         self.options = {}
-        self.refused("igor_status", "restart OpenIgor", "0.3.0")
+        self.refused("igor_status", "restart Igor", "0.3.0")
         self.assertEqual(self.house["seen"], [])
         for wrong in ("another", "two\nlines", "k\u00e9y\u2026"):
             self.options = {"brain_key": wrong}
@@ -239,7 +244,7 @@ class TestWhereItIs(OpenIgor):
         self.assertEqual([p for _m, p, _b in self.house["seen"]], ["/api/away"])
 
 
-class TestDevices(OpenIgor):
+class TestDevices(Igor):
     def test_status_is_short_and_one_device_says_its_settings(self):
         got = self.call("igor_status")
         self.assertEqual([(d["name"], d["reachable"], d.get("panel")) for d in got["devices"]], [
@@ -313,7 +318,7 @@ class TestDevices(OpenIgor):
         self.call("igor_set", action="add", devices=["shed tablet"], move_to="attic", confirm=True)
         self.assertEqual(self.changes(), [("/api/add", {"id": "02aa03", "room": "attic"})])
         self.house["waiting"] = []
-        self.refused("igor_set", "No OpenIgor device waits", action="add", devices=["Echo"], confirm=True)
+        self.refused("igor_set", "No Igor device waits", action="add", devices=["Echo"], confirm=True)
 
     def test_an_update_goes_only_where_there_is_one(self):
         self.house["devices"][0]["newer"] = "0.3.1"
@@ -330,7 +335,7 @@ class TestDevices(OpenIgor):
         self.assertEqual(self.changes(), [])
 
 
-class TestPanels(OpenIgor):
+class TestPanels(Igor):
     def text(self, *parts, **more):
         return json.dumps({"pages": [{"parts": list(parts)}], **more})
 
@@ -394,7 +399,7 @@ class TestPanels(OpenIgor):
             self.house["panels"]["p2"]["doc"] = json.loads(self.text(was))
             self.refused("igor_panel_save", "protected", action="save", panel="Hall", text=self.text(was, SLIDE))
 
-    def test_what_openigor_says_a_layout_reaches_is_what_counts(self):
+    def test_what_igor_says_a_layout_reaches_is_what_counts(self):
         self.put(mcp, PROTECTED_ENTITIES=["lock.den_door"])
         self.house["hidden"] = [("mystery", "Den", ["lock.den_door"])]
         for ask in ({"panel": "Den"}, {"name": "New"}):
@@ -419,7 +424,7 @@ class TestPanels(OpenIgor):
         self.assertEqual([p for p, _b in self.changes()], ["/api/panels/undo"])
 
     def test_an_undo_that_brings_back_another_rooms_name_is_put_back(self):
-        """OpenIgor says which layout comes back, not which name, and a panel
+        """Igor says which layout comes back, not which name, and a panel
         that names no room is in the one it is called after."""
         self.put(mcp, PROTECTED_ENTITIES=["cover.attic"])
         self.house["hidden"] = [('"run": "now"', "attic", ["cover.attic"])]
@@ -467,7 +472,7 @@ class TestPanels(OpenIgor):
         self.assertEqual(self.house["seen"], [])
 
 
-class TestByVoiceAndUnderAContract(OpenIgor):
+class TestByVoiceAndUnderAContract(Igor):
     def test_voice_asks_and_finds_and_nothing_else(self):
         self.put(mcp, EXPOSED_ONLY=True, _absent_addon_tools=frozenset)
         shown = {t["name"]: t for t in mcp.tools_for_channel()}

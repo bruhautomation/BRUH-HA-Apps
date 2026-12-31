@@ -300,7 +300,7 @@ BRUH-HA-Apps/
 │   ├── ha-mcp-server/           # MCP server for HA API access
 │   │   ├── ha_mcp_server.py     # Python MCP server (stdio-based)
 │   │   ├── addon_tools.py       # The sibling add-ons' tools: their text, and the call each one turns into
-│   │   └── igor_tools.py        # OpenIgor's tools: its app's API, names, and what a panel may newly reach
+│   │   └── igor_tools.py        # Igor's tools: its app's API, names, and what a panel may newly reach
 │   ├── scripts/                 # Shell scripts and tools
 │   │   ├── seeds/               # Fixed texts run.sh writes out: the first memory.md, the claude user's shell profile, /learn and /memory
 │   │   ├── ha-reload.sh         # Config reload CLI tool

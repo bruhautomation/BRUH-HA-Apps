@@ -6094,7 +6094,7 @@ def photos_edit(action, **given):
                                 addon_tools.PHOTOS_TEXT_KEYS)
 
 
-# -- OpenIgor -----------------------------------------------------------------
+# -- Igor -----------------------------------------------------------------
 # Voice assistants and wall panels, asked over their app's own API: igor_tools.py,
 # which is handed this module for the checks every other tool goes through.
 

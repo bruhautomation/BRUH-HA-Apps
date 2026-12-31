@@ -1,8 +1,8 @@
-"""OpenIgor: voice assistants and wall panels, managed over its app's own API.
+"""Igor: voice assistants and wall panels, managed over its app's own API.
 
-OpenIgor has no Home Assistant integration of its own, so these tools ask its
+Igor has no Home Assistant integration of its own, so these tools ask its
 app on the add-ons' network, found through the Supervisor by slug tail AND
-name (the siblings rule). The key is OpenIgor's option `brain_key`, read from
+name (the siblings rule). The key is Igor's option `brain_key`, read from
 the Supervisor for each tool call: it is never kept, logged, answered or put
 in an error. `srv` is the server module (ha_mcp_server.py), whose checks these
 tools use: the protected list, the tripwire, voice's limits and the camera rule.
@@ -20,17 +20,17 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 SLUG = "openigor"
-NAME = "OpenIgor"
+NAMES = ("", "igor", "openigor")   # it was called OpenIgor before 0.3.8, and kept its slug
 PORT = 8097
 NOT_INSTALLED = (
-    "OpenIgor is not installed. It turns Echo devices and tablets into voice "
+    "Igor is not installed. It turns Echo devices and tablets into voice "
     "assistants and wall panels for Home Assistant, and is an app of its own.")
 NO_KEY = (
-    "OpenIgor has not given out its key yet. Tell the user to restart OpenIgor "
-    "(Settings › Apps › OpenIgor), or to update it first if it is older than 0.3.0.")
+    "Igor has not given out its key yet. Tell the user to restart Igor "
+    "(Settings › Apps › Igor), or to update it first if it is older than 0.3.0.")
 WRONG_KEY = (
-    "OpenIgor did not accept the key it gave out. Tell the user to restart "
-    "OpenIgor (Settings › Apps › OpenIgor), which gives it out again.")
+    "Igor did not accept the key it gave out. Tell the user to restart "
+    "Igor (Settings › Apps › Igor), which gives it out again.")
 MOST_ANSWER = 32 * 1024 * 1024
 UPDATE_WAIT_S = 290        # a new version is sent to a device over its Wi-Fi
 MOST_ROWS = 40             # settings answered in full at once
@@ -42,7 +42,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_status",
         "description": (
-            "OpenIgor's voice assistants and wall panels: every device with its "
+            "Igor's voice assistants and wall panels: every device with its "
             "room, version, whether it can be reached, and the panel its screen "
             "shows; and every panel there is with the screens that show it. With "
             "device, that one's settings as well: all of them as key and value, "
@@ -60,7 +60,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_set",
         "description": (
-            "Change OpenIgor devices when a person asks. devices are names as "
+            "Change Igor devices when a person asks. devices are names as "
             "people say them (\"kitchen\"), ids, or [\"all\"]; room instead is "
             "every device in that room. When a name could be several, the answer "
             "names them: ask which. action settings: settings maps a key (or a "
@@ -89,7 +89,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_panel_guide",
         "description": (
-            "How an OpenIgor panel is written: its pages, the kinds of parts and "
+            "How an Igor panel is written: its pages, the kinds of parts and "
             "what each takes, sizes and colors. Read it before you write or "
             "change a layout. Read-only."
         ),
@@ -98,7 +98,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_panel",
         "description": (
-            "Read an OpenIgor panel, the pages a wall screen shows, as text "
+            "Read an Igor panel, the pages a wall screen shows, as text "
             "(YAML). panel is its name, or the name of a screen that shows it. "
             "With room instead, a first layout made of what is in that room, "
             "which is not kept until igor_panel_save. Read-only."
@@ -110,7 +110,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_panel_save",
         "description": (
-            "Change what OpenIgor's wall screens show, when a person asks. Read "
+            "Change what Igor's wall screens show, when a person asks. Read "
             "igor_panel and igor_panel_guide first, change only what was asked "
             "and keep the rest; look at igor_panel_picture before you save. "
             "action save: panel with the whole new text, or with old and new to "
@@ -139,7 +139,7 @@ IGOR_TOOLS = [
     {
         "name": "igor_panel_picture",
         "description": (
-            "A picture of an OpenIgor panel. panel draws one page of a kept "
+            "A picture of an Igor panel. panel draws one page of a kept "
             "panel; text draws a layout that is not kept yet, so look at it "
             "before you save and fix what overlaps or is cut off. page counts "
             "from 1; tall draws it for a screen that stands upright. screen "
@@ -160,7 +160,7 @@ TOOL_NAMES = READS | ACTS
 VOICE_HIDDEN = TOOL_NAMES - {"igor_status", "igor_set"}
 VOICE_SET = {
     "description": (
-        "Have an OpenIgor device chime or light up, to tell which one it is. "
+        "Have an Igor device chime or light up, to tell which one it is. "
         "devices is its name as people say it. When the name could be several, "
         "the answer names them: ask which."),
     "enum": ["find"],
@@ -180,7 +180,7 @@ class Unsure(Refused):
 
 
 class Late(Refused):
-    """OpenIgor was asked and did not answer in time."""
+    """Igor was asked and did not answer in time."""
 
 
 def answered(tool):
@@ -194,10 +194,10 @@ def answered(tool):
     return run
 
 
-# ------------------------------------------------------------- asking OpenIgor
+# ------------------------------------------------------------- asking Igor
 
 class _Stay(urllib.request.HTTPRedirectHandler):
-    """The key goes to OpenIgor and is never sent on elsewhere."""
+    """The key goes to Igor and is never sent on elsewhere."""
 
     def redirect_request(self, *_args, **_kwargs):
         return None
@@ -209,28 +209,27 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Stay)
 def _is_ours(row):
     slug = str(row.get("slug") or "")
     name = str(row.get("name") or "").strip().lower()
-    return ((slug == SLUG or slug.endswith("_" + SLUG))
-            and (not name or name == NAME.lower()))
+    return (slug == SLUG or slug.endswith("_" + SLUG)) and name in NAMES
 
 
 class Igor:
-    """OpenIgor's app, for the length of one tool call."""
+    """Igor's app, for the length of one tool call."""
 
     def __init__(self, srv):
         listing = srv.ha_api_request("/addons")
         if not isinstance(listing, dict) or listing.get("error"):
             why = listing.get("error") if isinstance(listing, dict) else "no answer"
-            raise Refused(f"The Supervisor could not be asked for OpenIgor: {why}")
+            raise Refused(f"The Supervisor could not be asked for Igor: {why}")
         rows = (listing.get("data") or {}).get("addons") or []
         row = next((r for r in rows if isinstance(r, dict) and _is_ours(r)), None)
         if row is None:
             raise Refused(NOT_INSTALLED)
         if row.get("state") != "started":
-            raise Refused(f"OpenIgor is installed but {row.get('state') or 'not running'}; "
-                          "tell the user to start it (Settings › Apps › OpenIgor).")
+            raise Refused(f"Igor is installed but {row.get('state') or 'not running'}; "
+                          "tell the user to start it (Settings › Apps › Igor).")
         info = srv.ha_api_request(f"/addons/{row['slug']}/info")
         if not isinstance(info, dict) or info.get("error"):
-            raise Refused("The Supervisor did not say how OpenIgor is reached.")
+            raise Refused("The Supervisor did not say how Igor is reached.")
         info = info.get("data") or {}
         self._key = str((info.get("options") or {}).get("brain_key") or "").strip()
         if not self._key:
@@ -241,7 +240,7 @@ class Igor:
         self._uses = {}
 
     def ask(self, method, path, body=None, timeout=30, raw=False):
-        """OpenIgor's answer: JSON, or with raw its bytes. A refusal is raised."""
+        """Igor's answer: JSON, or with raw its bytes. A refusal is raised."""
         data = json.dumps(body or {}).encode() if method == "POST" else None
         try:
             # Built in here: a key no header can hold would be named in the error.
@@ -255,10 +254,10 @@ class Igor:
             raise self._refusal(no) from None
         except Exception as no:  # noqa: BLE001 — every way of not answering is one
             if "timed out" in str(no).lower():
-                raise Late(f"OpenIgor did not answer within {timeout} seconds.") from None
-            raise Refused(f"OpenIgor did not answer ({type(no).__name__}).") from None
+                raise Late(f"Igor did not answer within {timeout} seconds.") from None
+            raise Refused(f"Igor did not answer ({type(no).__name__}).") from None
         if len(said) > MOST_ANSWER:
-            raise Refused("OpenIgor answered more than can be read.")
+            raise Refused("Igor answered more than can be read.")
         if raw:
             return said
         if not said.strip():
@@ -266,7 +265,7 @@ class Igor:
         try:
             return json.loads(said)
         except ValueError:
-            raise Refused("OpenIgor answered nothing readable.") from None
+            raise Refused("Igor answered nothing readable.") from None
 
     def _refusal(self, no):
         if no.code == 401:
@@ -278,7 +277,7 @@ class Igor:
         said = said if isinstance(said, dict) else {}
         why = str(said.get("error") or "").replace(self._key, "…").strip()
         if not why or (no.code == 404 and "not found" in why.lower()):
-            why = (f"OpenIgor refused it (HTTP {no.code}). It may be older than this "
+            why = (f"Igor refused it (HTTP {no.code}). It may be older than this "
                    "needs, or what was asked for is gone.")
         return Refused(why, **{k: said[k] for k in ("page", "part") if said.get(k)})
 
@@ -310,7 +309,7 @@ class Igor:
             said = self.ask("POST", "/api/panels/uses", {"doc": doc})
             said = [] if said is None else said      # how it says nothing at all
             if not isinstance(said, list):
-                raise Refused("OpenIgor did not say what the panel would reach, so it "
+                raise Refused("Igor did not say what the panel would reach, so it "
                               "could not be checked.")
             self._uses[key] = frozenset(str(e).lower() for e in said)
         return self._uses[key]
@@ -380,14 +379,14 @@ def _chosen(igor, names, room=""):
         out = [r for r in rows if want in (_words(r.get("room"), FILLER), [r.get("area")])]
         if not out:
             there = ", ".join(sorted({str(r["room"]) for r in rows if r.get("room")}))
-            raise Refused(f"No OpenIgor device is in a room called '{room}'. "
+            raise Refused(f"No Igor device is in a room called '{room}'. "
                           f"They are in: {there or 'no room yet'}.")
         return out
     if not names:
         raise Refused("Name the devices (igor_status lists them).")
     if any(n.lower() in EVERYONE for n in names):
         if not rows:
-            raise Refused("OpenIgor has no devices yet.")
+            raise Refused("Igor has no devices yet.")
         return list(rows)
     out = []
     for name in names:
@@ -542,7 +541,7 @@ def _option(setting, said):
 
 
 def _as_kept(setting, said):
-    """What somebody asked for as the setting keeps it. OpenIgor bends a number
+    """What somebody asked for as the setting keeps it. Igor bends a number
     that does not fit, so one is refused here instead."""
     kind, name = setting.get("kind"), setting.get("name")
     if kind == "switch":
@@ -637,7 +636,7 @@ def _change(igor, devices, settings):
             continue
         how = went.get(d["id"])
         if not isinstance(how, dict) or how.get("problem"):
-            row["problem"] = (how or {}).get("problem") or "OpenIgor did not say how it went"
+            row["problem"] = (how or {}).get("problem") or "Igor did not say how it went"
             continue
         bad = how.get("bad") or {}
         if bad:
@@ -691,7 +690,7 @@ def _add(srv, igor, names, move_to, confirm):
     if len(names) != 1:
         raise Refused("Name the one device to add (igor_status with waiting lists them).")
     if not rows:
-        raise Refused("No OpenIgor device waits to be added. A new one has to be on, and on "
+        raise Refused("No Igor device waits to be added. A new one has to be on, and on "
                       "the same network.")
     device = _one(rows, names[0], "device waiting")
     area, room = _room(srv, move_to) if str(move_to or "").strip() else ("", "")
@@ -752,10 +751,10 @@ def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="
     if action not in SET_ACTIONS:
         raise Refused("action is one of " + ", ".join(SET_ACTIONS) + ".")
     refusal = action != "find" and srv._voice_admin_refusal(
-        {"settings": "Changing an OpenIgor device's settings",
-         "rename": "Renaming or moving an OpenIgor device",
-         "update": "Updating an OpenIgor device",
-         "add": "Adding an OpenIgor device"}[action])
+        {"settings": "Changing an Igor device's settings",
+         "rename": "Renaming or moving an Igor device",
+         "update": "Updating an Igor device",
+         "add": "Adding an Igor device"}[action])
     if refusal:
         return refusal
     igor = Igor(srv)
@@ -775,7 +774,7 @@ def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="
 
 
 # --------------------------------------------------- what a layout can reach
-# OpenIgor says which entities a layout reaches (`Igor.uses`). It does not say
+# Igor says which entities a layout reaches (`Igor.uses`). It does not say
 # which of them a finger works, nor in which room a layout is that names none,
 # so `_worked` reads those two from the layout.
 
@@ -806,7 +805,7 @@ def _worked(doc, name=""):
             elif node.get("do") and how:
                 how = f"{how} {node['do']}"
             if str(node.get("run") or "").strip().lower() == NOW:
-                # The room it is about, in the order OpenIgor looks for one.
+                # The room it is about, in the order Igor looks for one.
                 rooms = "\n".join(str(r or "") for r in (doc.get("room"), name, doc.get("name")))
                 found.add((f"{NOW}:{rooms}", how or NOW))
             for key, value in node.items():
@@ -847,7 +846,7 @@ def _newly(srv, igor, doc, before, name="", was=""):
 
 def _of_the_hour(srv, igor, rooms):
     """What a key with `run: now` works in the first of these that is a room:
-    OpenIgor is asked about a layout with that room and that key alone, because
+    Igor is asked about a layout with that room and that key alone, because
     a layout that names no room is in the one its panel is called after."""
     areas, area = _areas(srv), None
     for room in filter(str.strip, rooms.split("\n")):
@@ -879,7 +878,7 @@ def _hold(srv, igor, doc, before, what, name="", was=""):
         srv._member_refusal("homeassistant", "turn_on", named) or ("", ""))[1]
     if why:
         raise Refused(srv.PROTECTED_REFUSAL.format(what=what, why=why)
-                      + " A person can do it on OpenIgor's own page. What was on the "
+                      + " A person can do it on Igor's own page. What was on the "
                         "panel before may stay as it is.")
 
 
@@ -887,8 +886,8 @@ def _hold(srv, igor, doc, before, what, name="", was=""):
 
 @answered
 def igor_panel_guide(srv):
-    """How a layout is written, in OpenIgor's own words."""
-    refusal = srv._voice_admin_refusal("Changing an OpenIgor panel")
+    """How a layout is written, in Igor's own words."""
+    refusal = srv._voice_admin_refusal("Changing an Igor panel")
     if refusal:
         return refusal
     said = Igor(srv).ask("GET", "/api/guide", raw=True).decode("utf-8", "replace")
@@ -901,7 +900,7 @@ def igor_panel_guide(srv):
 @answered
 def igor_panel(srv, panel="", room=""):
     """A panel's layout as text, or a first one for a room."""
-    refusal = srv._voice_admin_refusal("Reading an OpenIgor panel")
+    refusal = srv._voice_admin_refusal("Reading an Igor panel")
     if refusal:
         return refusal
     panel, room = str(panel or "").strip(), str(room or "").strip()
@@ -1019,7 +1018,7 @@ def _undo(srv, igor, is_):
                 "doc": is_.get("doc")}, timeout=60)
         except Refused as also:
             raise Refused(f"{no} The panel was NOT put back as it was ({also}): tell the user "
-                          "to look at it on OpenIgor's page now.") from None
+                          "to look at it on Igor's page now.") from None
         raise
     return {"done": f"{now.get('name')} is as it was before its last change.",
             "shown_on": _shown_on(igor, now), "can_undo": bool(now.get("undo"))}
@@ -1032,7 +1031,7 @@ def igor_panel_save(srv, action, panel="", name="", look="", text="", old="", ne
     action, panel = str(action or "").strip().lower(), str(panel or "").strip()
     if action not in PANEL_ACTIONS:
         raise Refused("action is one of " + ", ".join(PANEL_ACTIONS) + ".")
-    refusal = srv._voice_admin_refusal("Changing an OpenIgor panel")
+    refusal = srv._voice_admin_refusal("Changing an Igor panel")
     if refusal:
         return refusal
     if look and look not in LOOKS:
@@ -1072,7 +1071,7 @@ def igor_panel_save(srv, action, panel="", name="", look="", text="", old="", ne
 @answered
 def igor_panel_picture(srv, panel="", text="", page=1, tall=False, screen=""):
     """A page of a panel, or what a screen shows right now."""
-    refusal = srv._voice_admin_refusal("Looking at an OpenIgor panel")
+    refusal = srv._voice_admin_refusal("Looking at an Igor panel")
     if refusal:
         return refusal
     panel, screen = str(panel or "").strip(), str(screen or "").strip()
@@ -1100,7 +1099,7 @@ def igor_panel_picture(srv, panel="", text="", page=1, tall=False, screen=""):
             body["text"], about["kept"] = str(text), False
         png = igor.ask("POST", "/api/panels/picture", body, timeout=60, raw=True)
     if not png.startswith(b"\x89PNG"):
-        raise Refused("OpenIgor sent no picture.")
+        raise Refused("Igor sent no picture.")
     small, detail = srv._downscale_jpeg(png, 1280)
     kind = "image/png" if small.startswith(b"\x89PNG") else "image/jpeg"
     return {"_mcp_image": {"data": base64.b64encode(small).decode(), "mimeType": kind},
