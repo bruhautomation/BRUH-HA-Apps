@@ -675,7 +675,8 @@ PROMPT_PROVIDER = None
 # where offering them belongs.
 _DISCUSS_FREE = frozenset((
     f"{engine.MCP}offer_resolutions", f"{engine.MCP}render_template",
-    f"{engine.MCP}get_camera_snapshot", f"{engine.MCP}cast_look", "WebFetch", "WebSearch",
+    f"{engine.MCP}get_camera_snapshot", f"{engine.MCP}cast_look",
+    f"{engine.MCP}igor_panel_picture", "WebFetch", "WebSearch",
 ))
 # Every tool that can change the house, a file or anything else: the
 # analyst's deny list less the reads above, plus the one file editor that

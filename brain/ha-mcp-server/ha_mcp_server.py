@@ -27,6 +27,7 @@ import urllib.error
 # This file's own folder, for a process that loaded it by its path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import addon_tools  # noqa: E402
+import igor_tools  # noqa: E402
 
 # Pillow is optional: camera snapshots are downscaled when it's available
 # and passed through untouched when it isn't.
@@ -501,7 +502,7 @@ CONTRACT_REFUSED_TOOLS = frozenset({
     "garden_adjust_inventory", "garden_add_crop", "garden_log_note",
     "cooking_control",
     "twinkly_control", "twinkly_design", "cast_show", "cast_look", "cast_setup",
-    "cast_layout", "boxes_edit", "photos_edit",
+    "cast_layout", "boxes_edit", "photos_edit", *igor_tools.ACTS,
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",
     "set_assistant_exposure", "edit_dashboard",
@@ -6093,6 +6094,17 @@ def photos_edit(action, **given):
                                 addon_tools.PHOTOS_TEXT_KEYS)
 
 
+# -- Igor -----------------------------------------------------------------
+# Voice assistants and wall panels, asked over their app's own API: igor_tools.py,
+# which is handed this module for the checks every other tool goes through.
+
+def _igor(tool):
+    return lambda **given: getattr(igor_tools, tool)(sys.modules[__name__], **given)
+
+
+globals().update({tool: _igor(tool) for tool in igor_tools.TOOL_NAMES})
+
+
 # -- BRUH Browser -------------------------------------------------------------
 # brAIn's hands on the web: errands run in a real Google Chrome with the
 # Claude in Chrome extension, inside the BRUH Browser add-on. It has no Home
@@ -11191,6 +11203,7 @@ TOOLS = [
     *addon_tools.PHOTOS_TOOLS,
     *addon_tools.TWINKLY_TOOLS,
     *addon_tools.CAST_TOOLS,
+    *igor_tools.IGOR_TOOLS,
     # BRUH Browser — errands on the web, in a real Chrome, through its own API.
     {
         "name": "browser_task",
@@ -13728,6 +13741,7 @@ TOOL_IMPLEMENTATIONS = {
     "cast_look": "cast_look", "cast_setup": "cast_setup", "cast_layout": "cast_layout",
     "boxes_status": "boxes_status", "boxes_edit": "boxes_edit",
     "photos_status": "photos_status", "photos_edit": "photos_edit",
+    **{tool: tool for tool in igor_tools.TOOL_NAMES},
     "browser_task": "browser_task", "browser_status": "browser_status",
     "browser_answer": "browser_answer", "browser_stop": "browser_stop",
     "browser_purchase": "browser_purchase",
@@ -13883,6 +13897,7 @@ VOICE_HIDDEN_TOOLS = frozenset({
     # Refused for voice in full (`_voice_admin_refusal`): voice may start a
     # cart errand and ask how it is going, never buy and never stop one.
     "browser_purchase", "browser_stop", "cast_look", "cast_setup", "cast_layout",
+    *igor_tools.VOICE_HIDDEN,
 })
 VOICE_HIDDEN_PREFIXES = ("music_assistant_",)  # MA_VOICE_REFUSAL, every one
 
@@ -13911,6 +13926,7 @@ ALWAYS_LOAD_TOOLS = frozenset({
     "cooking_status", "cooking_control", "twinkly_status", "twinkly_control",
     "twinkly_design", "browser_task", "browser_status", "browser_answer",
     "boxes_status", "boxes_edit", "cast_status", "cast_show", "photos_status",
+    "igor_status", "igor_set",
     "calendar_events", "calendar_add", "todo_lists", "todo_edit",
 })
 ALWAYS_LOAD_ELSEWHERE = frozenset({"get_entity_state", "get_all_states"})
@@ -13920,6 +13936,7 @@ _ALWAYS = {"anthropic/alwaysLoad": True}
 # agent may play and may not administer, and an enum that offers ban and
 # whitelist only invites a call that is refused.
 VOICE_TOOL_VARIANTS = {
+    "igor_set": igor_tools.VOICE_SET,
     "minecraft_world": {
         "description": (
             "The Minecraft world everyone shares: set the time (day, night, "
@@ -13982,6 +13999,7 @@ ADDON_TOOL_DOMAINS = {
 ADDON_TOOL_SLUGS = {
     BROWSER_SLUG: frozenset({"browser_task", "browser_status", "browser_answer",
                              "browser_stop", "browser_purchase"}),
+    igor_tools.SLUG: igor_tools.TOOL_NAMES,
     "bruh-task-manager": frozenset({"task_manager_status"}),
 }
 SERVICE_DOMAINS_TTL_S = 60
