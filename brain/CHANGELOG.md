@@ -2,6 +2,14 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.13.0
+
+### Added
+
+- Change Igor by voice: every setting, every panel and each part of it. Say "make the clock bigger" or "add the porch light to the den panel". brAIn asks for a yes first when a change could cut a device off or open something up, and never newly shows something you have not exposed to voice assistants.
+- Faces, themes and sounds for Igor, from its gallery or made from what you describe. This needs Igor 0.9.17.
+- "Undo that" takes back what brAIn changed on Igor, up to the last 30 changes.
+
 ## 5.12.0
 
 ### Added
@@ -9,7 +17,6 @@ All notable changes to **brAIn**, newest first. This project adheres to [Semanti
 - brAIn manages Igor. Ask what your voice assistants and wall panels are doing, or have it change their settings, name them, move them to another room, update them, or make one chime so you can find it. It also finds new devices and adds the one you say, after asking you. This needs Igor 0.3.0, and shows up only where that app is installed.
 - brAIn designs what Igor's wall screens show: it reads a panel, changes it, looks at a picture before it saves, puts it on a screen, and takes the last change back. Removing a panel asks you first.
 - brAIn never newly puts something on your `protected_entities` list on an Igor screen. What is there already may stay.
-- By voice you can ask about Igor and find a device. Everything else is typed.
 
 ## 5.11.5
 

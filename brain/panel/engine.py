@@ -896,6 +896,7 @@ ANALYST_TOOLS = [
     f"{MCP}photos_status",
     # Igor, the reading half: its devices, their settings and the panels.
     f"{MCP}igor_status", f"{MCP}igor_panel", f"{MCP}igor_panel_guide",
+    f"{MCP}igor_look",
     # BRUH Browser, the reading half: how an errand on the web went.
     f"{MCP}browser_status",
 ]
@@ -991,6 +992,7 @@ ANALYST_DENIED = [
     # Igor's voice assistants and wall screens: how one behaves and what
     # it shows is the household's, and a picture of one can be from a camera.
     f"{MCP}igor_set", f"{MCP}igor_panel_save", f"{MCP}igor_panel_picture",
+    f"{MCP}igor_look_save", f"{MCP}igor_look_picture", f"{MCP}igor_undo",
     # The calendars and the to-do lists. The reads are denied too: what brAIn
     # may read of a calendar with nobody asking is ticked in ⚙ › Sources
     # (`occasions.py`), and a list is the household's own.

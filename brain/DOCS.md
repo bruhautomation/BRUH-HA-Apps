@@ -3395,17 +3395,29 @@ agents may do all of it, except buying.
   the holiday album", "add this album: ‹link›". Adding, changing and removing an
   album is typed, never by voice.
 - **Voice assistants and wall panels (Igor).** "Turn the kitchen one down at
-  night", "which ones need an update?", "add the porch light to the hall screen",
-  "make a panel for the den and put it on the den tablet", "add the new one to the
-  hall". brAIn changes any setting, names a device, moves it to another room and
-  updates it. It lists the devices waiting to be added, and adds one once you say
-  yes. It writes the panels: it draws a picture of one before it saves, and can take the last
-  change back. A name that could be two devices is asked about. Removing a panel
-  asks you first, because that cannot be undone. Something on `protected_entities`
-  is never newly put on a screen; what a panel has already may stay. By voice it
-  answers questions and makes one device chime so you can find it; the rest is
-  typed. This needs Igor 0.3.0 or newer, and Igor works the same without
-  brAIn.
+  night", "make the clock bigger", "give the hall screen warmer colors", "make the
+  timer sound like a soft bell", "add the porch light to the den panel", "undo
+  that". Typed or by voice, brAIn changes any setting, every panel and each part of
+  it, and the faces, themes and sounds. It takes them from Igor's gallery, changes
+  them or makes new ones. It also names a device, moves it to another room, updates
+  it, and adds one that is waiting. A name that could be two devices is asked about.
+  - **Undo that.** brAIn remembers its last 30 changes on Igor and takes them back one
+    by one, the newest first. By voice, that is the last change made by voice. What
+    somebody changed since is left as it is.
+  - **It asks for a yes first**, by voice, when a change could cut a device off or open
+    something up: turning the microphone off, another wake word or agent, which
+    Home Assistant it belongs to, turning the camera on, answering the intercom by itself, pairing or forgetting
+    Bluetooth, no longer lending its Bluetooth, not starting the app by itself, updating a
+    device, and adding one. Removing a panel, a face or a theme is asked about typed as
+    well, because that cannot be undone.
+  - **What a panel may reach.** Something on `protected_entities` is never newly put on
+    a screen; what a panel has already may stay. By voice, the same goes for what you
+    have not exposed to voice assistants, and a panel that already holds such a thing
+    goes to another screen only after your yes.
+
+  Igor's Wi-Fi and its sign-in to Home Assistant are not among its settings, so brAIn
+  cannot change them. Faces, themes and sounds need Igor 0.9.17 or newer, the rest 0.3.0.
+  Igor works the same without brAIn.
 - **The garden (BRUH Garden).** "Log two pounds of tomatoes", "how many apples did we
   get this year?" By voice you log a harvest, a spray or a note and ask what was
   picked; queueing a spray, the stock and a new crop are typed.

@@ -13,11 +13,14 @@ so what a layout newly reaches is asked about when it is saved, given to a
 screen or brought back by an undo.
 """
 import base64
+import contextlib
 import json
 import re
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+
+import igor_kept
 
 SLUG = "openigor"
 NAMES = ("", "igor", "openigor")   # it was called OpenIgor before 0.3.8, and kept its slug
@@ -67,6 +70,10 @@ IGOR_TOOLS = [
             "setting's name) from igor_status to its new value, the same for "
             "every device named; a device without that setting is left out and "
             "the answer says so. Times are \"22:30\", switches true or false. "
+            "For \"bigger\" or \"darker\", read what it is now with igor_status "
+            "(about) first. A few changes by voice are asked about before they "
+            "are made: the answer says what to ask, and confirm true goes with it "
+            "only after the person said yes. igor_undo takes it back. "
             "action rename: one device, with name, move_to (a room Home "
             "Assistant has), or both. action update: brings it the app's "
             "version, which takes a minute or more, and it restarts. action "
@@ -119,7 +126,8 @@ IGOR_TOOLS = [
             "show it on as well. The screens change within seconds. action "
             "give: puts panel on screens, or panel \"none\" to take theirs away. "
             "action undo: panel goes back to what it was before its last "
-            "change. action remove: takes a panel away for good, and its "
+            "change (igor_undo takes back the last thing you did instead). "
+            "action remove: takes a panel away for good, and its "
             "screens then show none; ask the person first, and pass confirm "
             "true only after they said yes. Something on the homeowner's "
             "protected list is never newly put on a screen."
@@ -156,14 +164,25 @@ IGOR_TOOLS = [
 READS = frozenset({"igor_status", "igor_panel_guide", "igor_panel"})
 ACTS = frozenset({"igor_set", "igor_panel_save", "igor_panel_picture"})
 TOOL_NAMES = READS | ACTS
-# A panel names things all over the house, and is written, never spoken.
-VOICE_HIDDEN = TOOL_NAMES - {"igor_status", "igor_set"}
-VOICE_SET = {
-    "description": (
-        "Have an Igor device chime or light up, to tell which one it is. "
-        "devices is its name as people say it. When the name could be several, "
-        "the answer names them: ask which."),
-    "enum": ["find"],
+
+
+# What a voice agent is asked to have said yes to first: what makes a device stop
+# hearing or finding the house, and what lets somebody hear, see or reach in. Each
+# with the value that does it (None is any), and what to tell the person.
+ASK_FIRST = {
+    "voice.mute": (True, "it stops listening, and then only a touch, its button or typing to brAIn "
+                         "turns the microphone on again"),
+    "voice.word": (None, "it stops answering to the wake word it has now"),
+    "voice.word2": (None, "its second wake word changes"),
+    "house.agent": (None, "another assistant answers on it, which may not be able to change it back"),
+    "house.agent2": (None, "another assistant answers to its second wake word"),
+    "device.home": (None, "it looks for Home Assistant somewhere else, and is cut off when that is wrong"),
+    "app.boot": (False, "it does not come back by itself after a restart"),
+    "camera.on": (True, "its camera can be looked through"),
+    "intercom.answer": ("auto", "other devices can listen in without anybody answering"),
+    "bluetooth.pair": (True, "any phone nearby can pair with it for three minutes"),
+    "bluetooth.forget": (True, "every phone has to be paired again"),
+    "bluetooth.lend": (False, "Home Assistant loses the Bluetooth devices it reaches through it"),
 }
 
 
@@ -459,7 +478,7 @@ def _in_full(group, setting):
     if setting.get("options"):
         out["choices"] = _choices(setting)
     if setting.get("kind") == "range":
-        out.update({k: setting[k] for k in ("min", "max", "step", "unit")
+        out.update({k: setting[k] for k in ("min", "max", "step", "unit", "stops")
                     if setting.get(k) not in (None, "")})
     elif setting.get("kind") in ("many", "time", "text", "color"):
         out["kind"] = setting["kind"]
@@ -564,7 +583,13 @@ def _as_kept(setting, said):
         if number is None or not low <= number <= high:
             raise Refused(f"{name} goes from {low:g} to {high:g}"
                           f"{(' ' + str(setting.get('unit') or '')).rstrip()}.")
-        return number
+        step, stops = setting.get("step") or 0, setting.get("stops")
+        # As the device rounds, so the answer says what it gets.
+        if stops:
+            number = min(stops, key=lambda stop: abs(stop - number))
+        elif step:
+            number = min(high, low + int((number - low) / step + 0.5) * step)
+        return int(number) if number == int(number) else round(number, 6)
     if kind == "many":
         return ",".join(_option(setting, one) for one in _listed(said))
     if kind == "color" and re.fullmatch(r"#[0-9a-fA-F]{6}", str(said).strip()):
@@ -596,7 +621,7 @@ def _key(devices, said):
     raise Refused(f"There is no setting '{said}'. igor_status with a device and about finds them.")
 
 
-def _change(igor, devices, settings):
+def _change(srv, igor, devices, settings, confirm=False):
     if not isinstance(settings, dict) or not settings:
         raise Refused("Say what to change: settings maps a key from igor_status to its value.")
     here = [d for d in devices if d.get("is")]
@@ -628,9 +653,58 @@ def _change(igor, devices, settings):
                 raise Refused(f"{has[key].get('name')} is each device's own. Change it on one "
                               "device at a time.")
             rows[-1][2][key] = _as_kept(has[key], value)
+    _ask_first(srv, rows, confirm)
+    changed, steps = _apply(igor, rows)
+    out = {"changed": changed, "devices": [row for _d, row, _new in rows]}
+    if not changed:
+        return {"error": "Nothing was changed.", **out}
+    names = {s.get("key"): s.get("name") for d in here for _g, s in _settings(d)}
+    return _kept(srv, out, steps, "changed " + " and ".join(
+        str(names.get(k) or k) for k in asked) + " on " + _those(steps, rows))
+
+
+def _those(steps, rows):
+    changed = {step.get("device") for step in steps}
+    return ", ".join(str(d.get("name")) for d, *_ in rows if d.get("id") in changed)
+
+
+def _kept(srv, out, steps, did):
+    """The answer, with whether it can be taken back."""
+    if steps:
+        out["undo"] = ("igor_undo takes this back" if igor_kept.keep(srv._channel(), did, steps)
+                       else "this could not be written down, so igor_undo cannot take it back")
+    return out
+
+
+def _risks(device, new):
+    """What to tell a person before these values are set on a device."""
+    has = {s.get("key"): s for _g, s in _settings(device)}
+    return [f"{has[k].get('name')} on {device.get('name')}: {ASK_FIRST[k][1]}"
+            for k, v in new.items() if k in ASK_FIRST and k in has
+            and v != has[k].get("value") and ASK_FIRST[k][0] in (None, v)]
+
+
+def _ask_first(srv, rows, confirm):
+    """By voice, a change that can cut a device off or open it up waits for a yes:
+    whoever is in the room can say it, and a word can be heard wrong."""
+    risks = [r for d, _row, new in rows for r in _risks(d, new)]
+    if risks and srv._is_voice() and confirm is not True:
+        raise Refused("Nothing was changed yet. Tell the person what this does and ask if they "
+                      "want it, and pass confirm true only when they say yes. " + "; ".join(risks) + ".")
+
+
+def _apply(igor, rows):
+    """Sets values that are checked already, and says in each row how it went:
+    (how many devices changed, the steps an undo needs)."""
     send = {d["id"]: new for d, _row, new in rows if new}
     went = igor.ask("POST", "/api/apply", {"devices": send}, timeout=30) if send else {}
-    changed = 0
+    # A device rounds to its own steps, so what it has now is asked for, not assumed.
+    igor._devices, now = None, {}
+    if send:
+        with contextlib.suppress(Refused):
+            now = {d.get("id"): {s.get("key"): s.get("value") for _g, s in _settings(d)}
+                   for d in igor.devices() if d.get("is")}
+    changed, steps = 0, []
     for d, row, new in rows:
         if not new:
             continue
@@ -643,8 +717,15 @@ def _change(igor, devices, settings):
             row["refused"] = bad
         row["set"] = {k: v for k, v in new.items() if k not in bad}
         changed += bool(row["set"])
-    out = {"changed": changed, "devices": [row for _d, row, _new in rows]}
-    return out if changed else {"error": "Nothing was changed.", **out}
+        was, got = {s.get("key"): s.get("value") for _g, s in _settings(d)}, now.get(d["id"]) or {}
+        # One that still says the old value has only not heard yet.
+        row["set"] = {k: got[k] if got.get(k) not in (None, was.get(k)) else v
+                      for k, v in row["set"].items()}
+        moved = {k: v for k, v in row["set"].items() if k in was and was[k] != v}
+        if moved:
+            steps.append({"do": "set", "device": d["id"], "after": moved,
+                          "before": {k: was[k] for k in moved}})
+    return changed, steps
 
 
 def _areas(srv):
@@ -681,8 +762,12 @@ def _rename(srv, igor, devices, name, move_to):
         area, room = _room(srv, move_to)
     igor.ask("POST", f"/api/name/{device['id']}", {"name": name or device.get("name"),
                                                    "room": area}, timeout=40)
-    return {"done": f"{device.get('name')} is now {name or device.get('name')}"
-                    + (f" in {room}." if room else ".")}
+    return _kept(srv, {"done": f"{device.get('name')} is now {name or device.get('name')}"
+                               + (f" in {room}." if room else ".")},
+                 [{"do": "name", "device": device["id"],
+                   "before": [device.get("name"), device.get("area") or ""],
+                   "after": [name or device.get("name"), area]}],
+                 f"renamed or moved {device.get('name')}")
 
 
 def _add(srv, igor, names, move_to, confirm):
@@ -750,26 +835,22 @@ def igor_set(srv, action, devices=(), room="", settings=None, name="", move_to="
     action = str(action or "").strip().lower()
     if action not in SET_ACTIONS:
         raise Refused("action is one of " + ", ".join(SET_ACTIONS) + ".")
-    refusal = action != "find" and srv._voice_admin_refusal(
-        {"settings": "Changing an Igor device's settings",
-         "rename": "Renaming or moving an Igor device",
-         "update": "Updating an Igor device",
-         "add": "Adding an Igor device"}[action])
-    if refusal:
-        return refusal
     igor = Igor(srv)
     if action == "add":
         return _add(srv, igor, devices, move_to or room, confirm)
     chosen = _chosen(igor, devices, room)
-    if srv.EXPOSED_ONLY and len(chosen) > 1:
+    if srv._is_voice() and len(chosen) > 1 and action in ("find", "update"):
         raise Refused("By voice, one device at a time: ask which one.")
     protected = srv._protected_target({"device_id": [d.get("id") for d in chosen]})
     if protected:
         raise Refused(srv.PROTECTED_REFUSAL.format(what=f"igor_set {action}", why=protected))
     if action == "settings":
-        return _change(igor, chosen, settings)
+        return _change(srv, igor, chosen, settings, confirm)
     if action == "rename":
         return _rename(srv, igor, chosen, name, move_to)
+    if action == "update" and srv._is_voice() and confirm is not True:
+        raise Refused(f"An update restarts {chosen[0].get('name')} and cannot be undone. Ask the "
+                      "person, and pass confirm true only when they say yes.")
     return _each(chosen, lambda d: (_update if action == "update" else _find)(igor, d))
 
 
@@ -858,28 +939,36 @@ def _of_the_hour(srv, igor, rooms):
 
 
 def _guarded(srv):
-    return bool(srv.PROTECTED_ENTITIES or srv._honeytokens())
+    return bool(srv.PROTECTED_ENTITIES or srv._honeytokens() or srv.EXPOSED_ONLY)
 
 
-def _hold(srv, igor, doc, before, what, name="", was=""):
-    """Refuses a layout that newly reaches what brAIn may not act on."""
+def _hold(srv, igor, doc, before, what, name="", was="", written=True):
+    """Refuses a layout that newly reaches what brAIn may not act on, or that a
+    voice agent wrote with something it may not see. Answers what else a layout
+    somebody made before (not written) brings that voice may not see."""
     if not _guarded(srv):
-        return
+        return []
     new = _newly(srv, igor, doc, before, name, was)
     if not new:
-        return
+        return []
     named = {"entity_id": new}
     trip = srv._tripwire_refusal(SLUG, "panel", named)
     if trip:
         srv._report_tripwire(trip, "igor_panel_save")
         raise Refused(srv.HONEYTOKEN_REFUSAL.format(eid=trip))
     # A scene, a script or a group is asked about as the things behind it.
-    why = srv._protected_target(named) or (
-        srv._member_refusal("homeassistant", "turn_on", named) or ("", ""))[1]
+    kind, inside = srv._member_refusal("homeassistant", "turn_on", named) or ("", "")
+    why = srv._protected_target(named) or (inside if kind != "exposure" else "")
     if why:
         raise Refused(srv.PROTECTED_REFUSAL.format(what=what, why=why)
                       + " A person can do it on Igor's own page. What was on the "
                         "panel before may stay as it is.")
+    hidden = [e for e in new if not srv._entity_exposed(e)]
+    if written and (hidden or kind == "exposure"):
+        raise Refused(srv.UNEXPOSED_ACT.format(what=what, why=inside if not hidden else (
+            f"{', '.join(hidden)} {'is' if len(hidden) == 1 else 'are'} not exposed to voice "
+            "assistants in Home Assistant")))
+    return hidden
 
 
 # ---------------------------------------------------------------------- panels
@@ -887,9 +976,6 @@ def _hold(srv, igor, doc, before, what, name="", was=""):
 @answered
 def igor_panel_guide(srv):
     """How a layout is written, in Igor's own words."""
-    refusal = srv._voice_admin_refusal("Changing an Igor panel")
-    if refusal:
-        return refusal
     said = Igor(srv).ask("GET", "/api/guide", raw=True).decode("utf-8", "replace")
     at = said.find("## The layout")
     return {"guide": said[at:] if at >= 0 else said,
@@ -900,9 +986,6 @@ def igor_panel_guide(srv):
 @answered
 def igor_panel(srv, panel="", room=""):
     """A panel's layout as text, or a first one for a room."""
-    refusal = srv._voice_admin_refusal("Reading an Igor panel")
-    if refusal:
-        return refusal
     panel, room = str(panel or "").strip(), str(room or "").strip()
     if bool(panel) == bool(room):
         raise Refused("Name a panel to read, or a room to start one from.")
@@ -931,19 +1014,25 @@ def _screens(igor, names):
     return out
 
 
-def _give(igor, screens, panel_id):
+def _give(igor, screens, panel_id, steps):
     """Puts a panel on screens; what did not work is said, not raised."""
     shown, failed = [], {}
+    had = {_node(d): _shown_by(igor, d) or {} for d in screens}
     for d in screens:
         try:
             igor.ask("POST", "/api/panels/give", {"node": _node(d), "id": panel_id})
             shown.append(d.get("name"))
+            was = had[_node(d)]
+            if (was.get("id") or "") != (panel_id or ""):
+                steps.append({"do": "give", "device": d.get("id"), "node": _node(d),
+                              "before": was.get("id") or "", "after": panel_id or "",
+                              "mark": igor_kept.mark(was.get("doc"))})
         except Refused as no:
             failed[str(d.get("name"))] = str(no)
     return {"screens": shown, **({"not_given": failed} if failed else {})}
 
 
-def _save(srv, igor, panel, name, look, text, old, new, screens):
+def _save(srv, igor, panel, name, look, text, old, new, screens, confirm):
     is_ = _panel(igor, panel) if panel else None
     name, text = " ".join(str(name or "").split()), str(text or "")
     if old:
@@ -970,7 +1059,7 @@ def _save(srv, igor, panel, name, look, text, old, new, screens):
         _hold(srv, igor, doc, before, "Saving this panel", called, (is_ or {}).get("name"))
     if is_:
         # A screen that is given it gets everything on it, new or not.
-        _hold_give(srv, igor, is_, given)
+        _hold_give(srv, igor, is_, given, confirm)
     body = {"name": called, "theme": look or (is_ or {}).get("theme") or ""}
     if is_:
         body["id"] = is_["id"]
@@ -981,21 +1070,38 @@ def _save(srv, igor, panel, name, look, text, old, new, screens):
     out = {"done": f"{panel.get('name') or called} is kept.", "id": panel.get("id")}
     if kept.get("warn"):
         out["warning"] = kept["warn"]
-    went, on = _give(igor, given, panel.get("id")), _shown_on(igor, panel)
+    steps = []
+    if not is_:
+        steps.append({"do": "made", "panel": panel.get("id"), "after": _state(panel)})
+    elif _state(panel) != _state(is_):
+        steps.append({"do": "panel", "panel": is_["id"], "after": _state(panel)})
+    went, on = _give(igor, given, panel.get("id"), steps), _shown_on(igor, panel)
     out["shown_on"] = on + [s for s in went.pop("screens") if s not in on]
     out.update(went)
     if not out["shown_on"]:
         out["next"] = "No screen shows it yet; give it to one when the person says which."
-    return out
+    return _kept(srv, out, steps, f"changed the panel {called}" if is_ else f"made the panel {called}")
 
 
-def _hold_give(srv, igor, panel, screens):
+def _state(panel):
+    return igor_kept.mark(panel.get("doc"), panel.get("name"), panel.get("theme") or "")
+
+
+def _hold_give(srv, igor, panel, screens, confirm=False):
+    asks = {}
     for d in screens:
         if _node(d) not in (panel.get("used") or []):
             shown = _shown_by(igor, d) or {}
-            _hold(srv, igor, panel.get("doc"), shown.get("doc"),
-                  f"Putting {panel.get('name')} on {d.get('name')}",
-                  panel.get("name"), shown.get("name"))
+            hidden = _hold(srv, igor, panel.get("doc"), shown.get("doc"),
+                           f"Putting {panel.get('name')} on {d.get('name')}",
+                           panel.get("name"), shown.get("name"), written=False)
+            if hidden:
+                asks[str(d.get("name"))] = hidden
+    if asks and confirm is not True:
+        raise Refused(f"Nothing was changed yet. {panel.get('name')} has things on it that are not "
+                      "exposed to voice assistants, and everybody at the screen could use them: "
+                      + "; ".join(f"on {where} {', '.join(what)}" for where, what in asks.items())
+                      + ". Tell the person, and pass confirm true only when they say yes.")
 
 
 def _undo(srv, igor, is_):
@@ -1004,13 +1110,14 @@ def _undo(srv, igor, is_):
     back, what = is_.get("doc"), "Undoing this panel's last change"
     if _guarded(srv):
         back = igor.ask("POST", "/api/panels/before", {"id": is_["id"]})
-        _hold(srv, igor, back, is_.get("doc"), what, is_.get("name"))
+        _hold(srv, igor, back, is_.get("doc"), what, is_.get("name"), written=False)
     now = igor.ask("POST", "/api/panels/undo", {"id": is_["id"]})
     try:
         # It can bring back an older name as well, which may be another room's,
         # and somebody may have changed the panel in between.
         if (now.get("doc"), now.get("name")) != (back, is_.get("name")):
-            _hold(srv, igor, now.get("doc"), is_.get("doc"), what, now.get("name"), is_.get("name"))
+            _hold(srv, igor, now.get("doc"), is_.get("doc"), what, now.get("name"), is_.get("name"),
+                  written=False)
     except Refused as no:
         try:
             igor.ask("POST", "/api/panels/save", {
@@ -1031,14 +1138,11 @@ def igor_panel_save(srv, action, panel="", name="", look="", text="", old="", ne
     action, panel = str(action or "").strip().lower(), str(panel or "").strip()
     if action not in PANEL_ACTIONS:
         raise Refused("action is one of " + ", ".join(PANEL_ACTIONS) + ".")
-    refusal = srv._voice_admin_refusal("Changing an Igor panel")
-    if refusal:
-        return refusal
     if look and look not in LOOKS:
         raise Refused("look is one of " + ", ".join(LOOKS) + ".")
     igor = Igor(srv)
     if action == "save":
-        return _save(srv, igor, panel, name, look, text, old, new, screens)
+        return _save(srv, igor, panel, name, look, text, old, new, screens, confirm)
     if not panel:
         raise Refused("Name the panel (igor_status lists them).")
     if action == "give":
@@ -1046,13 +1150,17 @@ def igor_panel_save(srv, action, panel="", name="", look="", text="", old="", ne
         if not given:
             raise Refused("Name the screens to put it on.")
         if panel.lower() == "none":
-            out = _give(igor, given, "")
-            return {**out, "done": "They show no panel now."} if out["screens"] else {
+            steps = []
+            out = _give(igor, given, "", steps)
+            return _kept(srv, {**out, "done": "They show no panel now."}, steps,
+                         "took the panel off " + ", ".join(out["screens"])) if out["screens"] else {
                 "error": "Nothing was changed.", **out}
         is_ = _panel(igor, panel)
-        _hold_give(srv, igor, is_, given)
-        out = _give(igor, given, is_["id"])
-        return {"done": f"{is_.get('name')} is on them now.", **out} if out["screens"] else {
+        _hold_give(srv, igor, is_, given, confirm)
+        steps = []
+        out = _give(igor, given, is_["id"], steps)
+        return _kept(srv, {"done": f"{is_.get('name')} is on them now.", **out}, steps,
+                     f"put {is_.get('name')} on " + ", ".join(out["screens"])) if out["screens"] else {
             "error": "Nothing was changed.", **out}
     # Only its own name or id is enough to undo or remove a panel: "the kitchen
     # screen" says which screen, and other screens may show the same panel.
@@ -1071,15 +1179,15 @@ def igor_panel_save(srv, action, panel="", name="", look="", text="", old="", ne
 @answered
 def igor_panel_picture(srv, panel="", text="", page=1, tall=False, screen=""):
     """A page of a panel, or what a screen shows right now."""
-    refusal = srv._voice_admin_refusal("Looking at an Igor panel")
-    if refusal:
-        return refusal
     panel, screen = str(panel or "").strip(), str(screen or "").strip()
     if sum(map(bool, (panel, str(text or "").strip(), screen))) != 1:
         raise Refused("Pass one of panel, text or screen.")
     if screen and srv._camera_governed():
         raise Refused("A picture of a screen can show what a camera sees, so brAIn looks at one "
                       "only when a person asks in the chat or the terminal.")
+    if screen and srv.EXPOSED_ONLY:
+        raise Refused("By voice brAIn does not look at a screen itself: it can show more than is "
+                      "exposed to voice assistants. Draw the panel instead (panel or text).")
     igor = Igor(srv)
     if screen:
         device = _screens(igor, [screen])[0]
@@ -1097,6 +1205,11 @@ def igor_panel_picture(srv, panel="", text="", page=1, tall=False, screen=""):
             body["id"], about["panel"] = is_["id"], is_.get("name")
         else:
             body["text"], about["kept"] = str(text), False
+        if srv.EXPOSED_ONLY:      # it is drawn with what everything is now
+            doc = is_.get("doc") if panel else igor.ask("POST", "/api/panels/read", {"text": str(text)})
+            if any(not srv._entity_exposed(e) for e in igor.uses(doc)):
+                raise Refused("This panel shows things that are not exposed to voice assistants, so "
+                              "brAIn does not look at it by voice. It can be changed all the same.")
         png = igor.ask("POST", "/api/panels/picture", body, timeout=60, raw=True)
     if not png.startswith(b"\x89PNG"):
         raise Refused("Igor sent no picture.")
