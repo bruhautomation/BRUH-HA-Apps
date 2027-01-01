@@ -5,14 +5,17 @@ A real HTTP server on loopback stands in for Igor's app, with the shapes
 its API answers in, and the Supervisor's two answers are put in front of it.
 What is held here: where the app is missing, stopped or without a key it is a
 sentence and nothing else; the key reaches Igor and nobody else; a name
-that could be two devices is a question; a voice agent changes nothing; and a
-layout never newly puts something protected on a screen.
+that could be two devices is a question; by voice, what could cut a device off
+needs a spoken yes; a layout never newly puts something protected, or by voice
+something hidden from voice, on a screen; and an undo leaves what somebody
+changed since.
 """
 from __future__ import annotations
 
 import json
 import re
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +25,8 @@ from unittest.mock import patch
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "brain" / "ha-mcp-server"))
 import ha_mcp_server as mcp  # noqa: E402
+import igor_kept  # noqa: E402
+import igor_looks  # noqa: E402
 import igor_tools  # noqa: E402
 
 KEY = "k3y" * 16
@@ -94,6 +99,11 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply({"new": house["waiting"], "rooms": []})
         if path == "/api/add" or re.match(r"/api/(find|name|update)/", path):
             return self.reply(b"")
+        if re.match(r"/api/(gallery|looks|guide/)", path):        # one from before it knew them
+            self.send_response(404)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            return self.wfile.write(b"404 page not found\n")
         verb = path.rpartition("/")[2]
         # The fake's text is the layout as JSON, which Igor takes as well.
         doc = body.get("doc") or (json.loads(body["text"]) if body.get("text") else None)
@@ -167,6 +177,9 @@ class Igor(unittest.TestCase):
         self.options = {"brain_key": KEY}
         self.rows = [self.row]
         self.put(igor_tools, PORT=self.server.server_address[1])
+        kept = tempfile.TemporaryDirectory()
+        self.addCleanup(kept.cleanup)
+        self.put(igor_kept, KEPT=str(Path(kept.name) / "changes.json"))
         self.put(mcp, ha_api_request=self.supervisor, EXPOSED_ONLY=False, PROTECTED_ENTITIES=[],
                  _honeytokens=frozenset,
                  _protected_scopes=lambda: (set(), {"d3"}, True), _held_by=lambda *_a: [],
@@ -473,30 +486,99 @@ class TestPanels(Igor):
 
 
 class TestByVoiceAndUnderAContract(Igor):
-    def test_voice_asks_and_finds_and_nothing_else(self):
-        self.put(mcp, EXPOSED_ONLY=True, _absent_addon_tools=frozenset)
-        shown = {t["name"]: t for t in mcp.tools_for_channel()}
-        self.assertEqual(igor_tools.TOOL_NAMES & set(shown), {"igor_status", "igor_set"})
-        self.assertEqual(shown["igor_set"]["inputSchema"]["properties"]["action"]["enum"], ["find"])
-        for tool, ask in (("igor_set", {"action": "settings", "devices": ["Attic"], "settings": {"volume": 1}}),
-                          ("igor_set", {"action": "rename", "devices": ["Attic"], "name": "X"}),
-                          ("igor_set", {"action": "update", "devices": ["all"]}),
-                          ("igor_set", {"action": "add", "devices": ["Echo"], "confirm": True}),
-                          ("igor_panel_save", {"action": "remove", "panel": "Den", "confirm": True}),
-                          ("igor_panel_save", {"action": "give", "panel": "Den", "screens": ["Attic"]}),
-                          ("igor_panel_picture", {"screen": "Attic"}), ("igor_panel", {"panel": "Den"}),
-                          ("igor_panel_guide", {})):
-            self.refused(tool, "administration action", **ask)
-        self.assertEqual(self.house["seen"], [])
-        self.call("igor_status")
+    def by_voice(self, *exposed):
+        self.put(mcp, EXPOSED_ONLY=True, _is_voice=lambda: True, _channel=lambda: "voice",
+                 _entity_exposed=lambda entity, *_a: entity in exposed, _absent_addon_tools=frozenset)
+
+    def test_voice_has_all_of_it(self):
+        self.by_voice()
+        shown = {t["name"] for t in mcp.tools_for_channel()}
+        self.assertEqual(igor_looks.TOOL_NAMES - shown, set())
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"volume": 55})
+        self.assertEqual(self.changes(), [("/api/apply", {"devices": {"d3": {"sound.volume": 55}}})])
+
+    def test_by_voice_what_could_cut_a_device_off_needs_a_spoken_yes(self):
+        self.by_voice()
+        for dev in self.house["devices"][:3]:
+            dev["is"]["groups"].append({"id": "voice", "name": "Voice", "settings": [
+                setting("voice.mute", "Microphone off", "switch", False),
+                setting("camera.on", "Camera", "switch", False),
+                setting("house.agent", "Assistant", "choice", "Igor", options=[
+                    {"Value": "Igor", "Name": "Igor"}, {"Value": "Butler", "Name": "Butler"}])]})
+        for asked in ({"voice.mute": True}, {"camera.on": True}, {"house.agent": "Butler"}):
+            self.refused("igor_set", "confirm true only when they say yes", action="settings",
+                         devices=["Attic"], settings=asked)
+        self.refused("igor_set", "confirm", action="update", devices=["Attic"])
         self.refused("igor_set", "one device at a time", action="find", devices=["all"])
-        self.call("igor_set", action="find", devices=["Attic"])
-        self.assertEqual(self.changes(), [("/api/find/d3", {})])
+        self.assertEqual(self.changes(), [])
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"voice.mute": True},
+                  confirm=True)
+        self.assertEqual(self.changes(), [("/api/apply", {"devices": {"d3": {"voice.mute": True}}})])
+
+    def test_by_voice_nothing_hidden_from_voice_is_newly_put_on_a_screen(self):
+        self.by_voice("light.porch")
+        doc = {"room": "Den", "pages": [{"parts": [dict(SLIDE, of="light.porch")]}]}
+        self.assertNotIn("error", self.call("igor_panel_save", action="save", panel="Den",
+                                            text=json.dumps(doc)))
+        before = len(self.changes())
+        self.refused("igor_panel_save", "lock.den_door", "not exposed", action="save", panel="Den",
+                     text=json.dumps({"room": "Den", "pages": [{"parts": [SLIDE]}]}), confirm=True)
+        self.refused("igor_panel_save", "lock.den_door", action="give", panel="Hall", screens=["Den Wall"])
+        self.assertEqual(len(self.changes()), before)
+        self.assertNotIn("error", self.call("igor_panel_save", action="give", panel="Hall",
+                                            screens=["Den Wall"], confirm=True))
+
+    def volume(self, value=None):
+        row = self.house["devices"][2]["is"]["groups"][1]["settings"][0]
+        if value is not None:
+            row["value"] = value
+        return row["value"]
+
+    def test_undo_puts_a_setting_back_and_leaves_what_somebody_changed_since(self):
+        self.by_voice()
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"volume": 55})
+        self.volume(55)
+        self.call("igor_undo")
+        self.assertEqual(self.changes()[-1], ("/api/apply", {"devices": {"d3": {"sound.volume": 40}}}))
+        self.refused("igor_undo", "nothing of brAIn's")
+        self.volume(40)
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"volume": 70})
+        self.volume(10)             # by hand
+        before = len(self.changes())
+        self.refused("igor_undo", "Nothing was taken back")
+        self.assertEqual(len(self.changes()), before)
+
+    def test_undo_said_in_a_room_is_never_about_what_was_typed(self):
+        self.put(mcp, _channel=lambda: "chat")
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"volume": 55})
+        self.by_voice()
+        self.refused("igor_undo", "nothing of brAIn's")
+
+    def test_undo_takes_a_panel_from_a_screen_again(self):
+        self.by_voice()
+        self.call("igor_panel_save", action="give", panel="Hall", screens=["Den Wall"], confirm=True)
+        self.assertEqual(self.house["panels"]["p2"]["used"], ["node-d1"])
+        self.call("igor_undo")
+        self.assertEqual(self.house["panels"]["p1"]["used"], ["node-d1"])
+
+    def test_undo_touches_no_protected_device(self):
+        self.call("igor_set", action="settings", devices=["Attic"], settings={"volume": 55})
+        self.volume(55)
+        before = len(self.changes())
+        self.put(mcp, _protected_target=lambda *_a, **_k: "it is protected")
+        self.refused("igor_undo")
+        self.assertEqual(len(self.changes()), before)
+
+    def test_an_igor_too_old_for_faces_says_so(self):
+        self.refused("igor_look", "0.9.17")
+        self.refused("igor_look_save", "0.9.17", action="use", devices=["Attic"], name="Rings")
 
     def test_an_approved_change_never_stretches_to_it(self):
         self.put(mcp, CHANGE_CONTRACT={"id": "fix-1", "calls": []})
         for tool, ask in (("igor_set", {"action": "find", "devices": ["Attic"]}),
                           ("igor_panel_save", {"action": "undo", "panel": "Den"}),
+                          ("igor_look_save", {"action": "use", "devices": ["Attic"], "name": "Rings"}),
+                          ("igor_undo", {}),
                           ("igor_panel_picture", {"panel": "Den"})):
             self.refused(tool, "not part of the change", **ask)
         self.assertEqual(self.house["seen"], [])

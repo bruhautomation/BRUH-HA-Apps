@@ -38,6 +38,7 @@ MCP_PREFIX = "mcp__home-assistant__"
 # `engine.ANALYST_DENIED`, less the ones that change nothing in a house
 # (`offer_resolutions` puts buttons on a screen; `send_notification` sends a
 # message; `render_template`, `get_camera_snapshot`, `cast_look`, `igor_panel_picture`,
+# `igor_look_picture`,
 # `calendar_events` and `todo_lists` read; `end_finding`
 # ends one of brAIn's own reports, and only on the connector). The hook keeps
 # its own copy of this set because it must answer without the panel, and a
@@ -63,6 +64,7 @@ GATED_MCP = frozenset({
     "cooking_control",
     "twinkly_control", "twinkly_design", "cast_show", "cast_setup",
     "cast_layout", "boxes_edit", "photos_edit", "igor_set", "igor_panel_save",
+    "igor_look_save", "igor_undo",
     "calendar_add", "todo_edit",
     "browser_task", "browser_answer", "browser_stop", "browser_purchase",
     "report_bug", "timed_action", "note_personality_change",

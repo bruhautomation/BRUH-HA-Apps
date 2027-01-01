@@ -2,6 +2,23 @@
 
 All notable changes to **brAIn**, newest first. This project adheres to [Semantic Versioning](https://semver.org).
 
+## 5.13.0
+
+### Added
+
+- Change Igor by voice. Say "make the clock bigger", "turn the kitchen one down at night" or "add the porch light to the den panel" and it is done on the device. Every setting, every panel and each part of it can be changed this way, typed or spoken.
+- brAIn puts faces, themes and sounds on Igor's devices: one from Igor's gallery, a changed one, or one you describe. It can look at a picture first. This needs Igor 0.9.17.
+- "Undo that" takes back what brAIn changed on Igor, one change at a time, up to the last 30. What somebody changed since is left alone.
+
+### Changed
+
+- By voice, brAIn asks for a yes before a change to Igor that could cut a device off or open something up, such as the microphone, the camera, the wake word, an update or a new device.
+- By voice, something you have not exposed to voice assistants is never newly put on an Igor screen.
+
+### Fixed
+
+- When Igor rounds a number you ask for, brAIn now says the value the device really has.
+
 ## 5.12.0
 
 ### Added
