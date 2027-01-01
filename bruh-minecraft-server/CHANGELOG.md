@@ -5,6 +5,12 @@ All notable changes to the **BRUH Minecraft Server** add-on are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.22.10
+
+### Changed
+
+- BRUH Sight is built with Gradle 9.9.4. The plugin itself is the same.
+
 ## 1.22.9
 
 ### Changed

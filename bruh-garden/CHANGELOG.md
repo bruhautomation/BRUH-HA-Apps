@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.10
+
+### Security
+
+- Updated the file-matching library used by the app's build tools (minimatch 11.0.31), which fixes three published slowdown and memory problems. Nothing on the screens changes.
+
 ## 0.4.9
 
 ### Fixed
