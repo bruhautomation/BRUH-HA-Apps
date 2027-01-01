@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.33
+
+### Security
+
+- Updated a library used only to develop the panel (ws 8.23.4), which fixes a published security problem. The panel itself is the same.
+
 ## 0.2.32
 
 ### Fixed

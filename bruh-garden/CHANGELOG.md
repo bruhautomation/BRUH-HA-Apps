@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.11
+
+### Security
+
+- Updated a library used only to develop the app (js-yaml 4.3.3), which fixes a published security problem. The app itself is the same.
+
 ## 0.4.10
 
 ### Security
